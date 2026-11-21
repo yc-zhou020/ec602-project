@@ -1,0 +1,27 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache
+
+# Virtual environments
+.venv
+
+# Local datasets and generated results
+/data
+/data/processed/
+/outputs/
+docs/
+
+# misc
+lectures/
+proposal/
+PLAN.md
+PROJECT_STRUCTURE.md
+tmp/
+
+# curl submission
+checkpoint/

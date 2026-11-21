@@ -1,0 +1,27 @@
+[project]
+name = "CNNTutorial"
+version = "0.1.0"
+description = "Build a tutorial library about CNN for individuals studying computer vision."
+readme = "README.md"
+authors = [
+    { name = "ycz02", email = "ycz02@bu.edu" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "ipynb>=0.5.1",
+    "jupyter>=1.1.1",
+    "matplotlib>=3.11.2",
+    "notebook>=7.6.5",
+    "numpy>=2.5.4",
+    "pytest>=9.2.0",
+]
+
+[project.scripts]
+CNNTutorial = "CNNTutorial:main"
+
+[build-system]
+requires = ["uv_build>=0.12.9,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "CNNTutorial"
