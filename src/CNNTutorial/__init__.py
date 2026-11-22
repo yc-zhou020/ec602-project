@@ -1,6 +1,6 @@
 from .layers import (
-    Layer, Network, Conv, DownSample, UpSample, ReLu, LeakyReLu, GELu, Tanh,
-    MaxPool, MeanPool, GlobalAveragePool, FC, SoftMax,
+    Layer, Network, Conv, BatchNorm2D, DownSample, UpSample,
+    ReLu, LeakyReLu, GELu, Tanh, MaxPool, MeanPool, GlobalAveragePool, FC, SoftMax,
 )
 from .loss_function import (
     LossFunction, CrossEntropyLoss, HingeLoss, BrierLoss, KLDivergence,

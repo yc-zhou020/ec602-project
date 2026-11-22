@@ -1,6 +1,6 @@
 """Basic NumPy CNN layers and their backward computations.
 
-- y = layer(x): x is the layer's input; y is layers' output.
+- X_out = layer(X_in), where X_in is the input and X_out is the output.
 """
 
 import numpy as np
@@ -25,20 +25,24 @@ class Layer:
     def output_channel(self):
         return None
 
-    def forward(self, x):
+    def forward(self, X_in):
         raise NotImplementedError
 
     def backward(self, grad):
         raise NotImplementedError
+    
+    def catalog(self):
+        """return textbook classification"""
+        return None
 
     def step(self, learning_rate, weight_decay = 0.0):
         """Parameter-free layers have nothing to update."""
 
-    def __call__(self, x):
-        output = self.forward(x)
-        self.input_shape = x.shape
-        self.output_shape = output.shape
-        return output
+    def __call__(self, X_in):
+        X_out = self.forward(X_in)
+        self.input_shape = X_in.shape
+        self.output_shape = X_out.shape
+        return X_out
     
     def __repr__(self):
         return f"{type(self).__name__}"
@@ -83,10 +87,11 @@ class Network(Layer):
             else:
                 yield layer
 
-    def forward(self, x):
+    def forward(self, X_in):
+        X_out = X_in
         for layer in self.layers:
-            x = layer(x)
-        return x
+            X_out = layer(X_out)
+        return X_out
 
     def backward(self, grad):
         for layer in reversed(self.layers):
@@ -191,8 +196,11 @@ class Conv(Layer):
                 ))
             self.b = np.array(b, dtype=float, copy=True)
 
-    def forward(self, x):
-        self.input_shape = x.shape
+    def catalog(self):
+        return "Convolutional Layers; Multi-input, Multi-output 2D Convolution Linear Layer"
+
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
         if len(self.input_shape) != 4:
             raise ValueError(format_value_error(
                 "input shape", self.input_shape, "(B, C, H, W)"
@@ -215,7 +223,7 @@ class Conv(Layer):
 
         # zero padding using slicing
         self.x_padded = np.zeros((batch, channels, height + 2 * p, width + 2 * p))
-        self.x_padded[:, :, p:p + height, p:p + width] = x
+        self.x_padded[:, :, p:p + height, p:p + width] = X_in
         C_out = self.w.shape[0]
         K = self.w.shape[2]
         output_size = (height + 2 * p - K) // self.stride + 1
@@ -274,13 +282,17 @@ class Conv(Layer):
         self.b -= learning_rate * self.db
 
 
+class L2Norm(Layer):
+
+    def forward(self):
+        pass
+
+
+
 class ReLu(Layer):
     """Create a rectified linear activation.
 
-    Apply max(0, x) elementwise to introduce nonlinearity; composing only
-    affine layers would still produce an affine mapping. In a CNN, this
-    lets successive layers combine image features into more complex patterns,
-    while suppressing negative responses and preserving positive gradients.
+    
 
     Args:
         None.
@@ -288,31 +300,12 @@ class ReLu(Layer):
     Returns:
         ReLu preserving input shape; negative values and the derivative at zero are zero.
     """
-    def forward(self, x):
-        self.input_shape = x.shape
-        self.output_shape = self.input_shape
-        self.x = x.copy()
-        # Temporarily arrange elements in one row to visit them one by one.
-        values = x.reshape(-1)
-        output = np.zeros(values.shape)
-        for i in range(len(values)):
-            if values[i] > 0:
-                output[i] = values[i]
-            else:
-                output[i] = 0.0
-        return output.reshape(self.output_shape)
+    def forward(self,X_in):
+        self.positive = X_in > 0
+        return np.maximum(X_in,0)
 
-    def backward(self, grad):
-        values = self.x.reshape(-1)
-        gradients = grad.reshape(-1)
-        dx = np.zeros(values.shape)
-        for i in range(len(values)):
-            if values[i] > 0:
-                dx[i] = gradients[i]
-            else:
-                # The derivative at zero is defined as zero in this example.
-                dx[i] = 0.0
-        return dx.reshape(self.input_shape)
+    def backward(self,grad):
+        return np.where(self.positive,grad,0)
 
 
 class LeakyReLu(Layer):
@@ -339,11 +332,11 @@ class LeakyReLu(Layer):
             ))
         self.alpha = alpha
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        self.output_shape = x.shape
-        self.positive = x > 0
-        return np.where(self.positive, x, self.alpha * x)
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        self.output_shape = X_in.shape
+        self.positive = X_in > 0
+        return np.where(self.positive, X_in, self.alpha * X_in)
 
     def backward(self, grad):
         if grad.shape != self.output_shape:
@@ -370,10 +363,10 @@ class GELu(Layer):
         GELu preserving input shape, with backward matching the tanh approximation.
     """
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        self.output_shape = x.shape
-        self.x = np.array(x, dtype=float, copy=True)
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        self.output_shape = X_in.shape
+        self.x = np.array(X_in, dtype=float, copy=True)
         self.tanh_term = np.tanh(
             np.sqrt(2.0 / np.pi) * (self.x + 0.044715 * self.x ** 3)
         )
@@ -409,10 +402,10 @@ class Tanh(Layer):
         Tanh preserving input shape and mapping values into (-1, 1).
     """
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        self.output_shape = x.shape
-        self.output = np.tanh(x)
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        self.output_shape = X_in.shape
+        self.output = np.tanh(X_in)
         return self.output.copy()
 
     def backward(self, grad):
@@ -463,13 +456,13 @@ class MaxPool(Layer):
         self.K = K
         self.stride = stride
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        if x.ndim != 4:
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        if X_in.ndim != 4:
             raise ValueError(format_value_error(
-                "input shape", x.shape, "(B, C, H, W)"
+                "input shape", X_in.shape, "(B, C, H, W)"
             ))
-        batch, channels, height, width = x.shape
+        batch, channels, height, width = X_in.shape
         if channels < 1:
             raise ValueError(format_value_error(
                 "input channels", channels, "at least 1"
@@ -491,7 +484,7 @@ class MaxPool(Layer):
                     for col in range(output_width):
                         top = row * self.stride
                         left = col * self.stride
-                        patch = x[n, c, top:top + K, left:left + K]
+                        patch = X_in[n, c, top:top + K, left:left + K]
                         index = np.argmax(patch)
                         self.max_indices[n, c, row, col] = index
                         output[n, c, row, col] = patch.flat[index]
@@ -556,13 +549,13 @@ class MeanPool(Layer):
         self.K = K
         self.stride = stride
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        if x.ndim != 4:
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        if X_in.ndim != 4:
             raise ValueError(format_value_error(
-                "input shape", x.shape, "(B, C, H, W)"
+                "input shape", X_in.shape, "(B, C, H, W)"
             ))
-        batch, channels, height, width = x.shape
+        batch, channels, height, width = X_in.shape
         if channels < 1:
             raise ValueError(format_value_error(
                 "input channels", channels, "at least 1"
@@ -581,7 +574,7 @@ class MeanPool(Layer):
             for col in range(output_width):
                 top = row * self.stride
                 left = col * self.stride
-                patch = x[:, :, top:top + K, left:left + K]
+                patch = X_in[:, :, top:top + K, left:left + K]
                 output[:, :, row, col] = patch.mean(axis=(2, 3))
         return output
 
@@ -637,18 +630,18 @@ class DownSample(Layer):
         )
         self.pool = MeanPool(K=s, stride=s)
 
-    def forward(self, x):
-        if x.ndim != 4:
-            raise ValueError(format_value_error("input shape", x.shape, "(B, C, N, N)"))
-        batch, channels, height, width = x.shape
+    def forward(self, X_in):
+        if X_in.ndim != 4:
+            raise ValueError(format_value_error("input shape", X_in.shape, "(B, C, N, N)"))
+        batch, channels, height, width = X_in.shape
         if channels < 1 or height != width or height < self.s:
             raise ValueError(format_value_error(
-                "input shape", x.shape,
+                "input shape", X_in.shape,
                 f"(B, C, N, N) with C > 0 and N >= {self.s}",
             ))
-        self.input_shape = x.shape
+        self.input_shape = X_in.shape
         # Fold channels into the batch to apply the same kernel independently.
-        smoothed = self.low_pass(x.reshape(batch * channels, 1, height, width))
+        smoothed = self.low_pass(X_in.reshape(batch * channels, 1, height, width))
         pooled = self.pool(smoothed)
         output = pooled.reshape(batch, channels, *pooled.shape[-2:])
         self.output_shape = output.shape
@@ -690,13 +683,13 @@ class UpSample(Layer):
             raise ValueError(format_value_error("s", s, "a positive integer"))
         self.s = s
 
-    def forward(self, x):
-        if x.ndim != 4 or any(size < 1 for size in x.shape[1:]):
+    def forward(self, X_in):
+        if X_in.ndim != 4 or any(size < 1 for size in X_in.shape[1:]):
             raise ValueError(format_value_error(
-                "input shape", x.shape, "(B, C, H, W) with positive C, H, W"
+                "input shape", X_in.shape, "(B, C, H, W) with positive C, H, W"
             ))
-        self.input_shape = x.shape
-        output = np.repeat(np.repeat(x, self.s, axis=2), self.s, axis=3)
+        self.input_shape = X_in.shape
+        output = np.repeat(np.repeat(X_in, self.s, axis=2), self.s, axis=3)
         self.output_shape = output.shape
         return output
 
@@ -725,14 +718,14 @@ class GlobalAveragePool(Layer):
     Returns:
         GlobalAveragePool mapping (B, C, H, W) to (B, C).
     """
-    def forward(self, x):
-        self.input_shape = x.shape
-        if x.ndim < 4 or x.shape[2] < 1 or x.shape[3] < 1:
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        if X_in.ndim < 4 or X_in.shape[2] < 1 or X_in.shape[3] < 1:
             raise ValueError(format_value_error(
-                "input shape", x.shape,
+                "input shape", X_in.shape,
                 "at least four dimensions with non-empty spatial axes 2 and 3",
             ))
-        output = x.mean(axis=(2, 3))
+        output = X_in.mean(axis=(2, 3))
         self.output_shape = output.shape
         return output
 
@@ -761,16 +754,16 @@ class SoftMax(Layer):
         SoftMax mapping scores (B, C), C > 0, to probabilities of the same shape.
     """
 
-    def forward(self, x):
-        if x.ndim != 2 or x.shape[1] < 1:
+    def forward(self, X_in):
+        if X_in.ndim != 2 or X_in.shape[1] < 1:
             raise ValueError(format_value_error(
-                "input shape", x.shape, "(B, C) with C > 0"
+                "input shape", X_in.shape, "(B, C) with C > 0"
             ))
-        self.input_shape = x.shape
-        output = np.zeros_like(x, dtype=float)
-        self.log_probabilities = np.zeros_like(x, dtype=float)
-        for n in range(x.shape[0]):
-            scores = -x[n]
+        self.input_shape = X_in.shape
+        output = np.zeros_like(X_in, dtype=float)
+        self.log_probabilities = np.zeros_like(X_in, dtype=float)
+        for n in range(X_in.shape[0]):
+            scores = -X_in[n]
             shifted = scores - np.max(scores)
             exp = np.exp(shifted)
             output[n] = exp / np.sum(exp)
@@ -831,10 +824,10 @@ class FC(Layer):
             self.b = np.array(b, dtype=float, copy=True)
         
 
-    def forward(self, x):
-        self.input_shape = x.shape
-        self.x = x
-        output = x @ self.w + self.b
+    def forward(self, X_in):
+        self.input_shape = X_in.shape
+        self.x = X_in
+        output = X_in @ self.w + self.b
         self.output_shape = output.shape
         return output
 

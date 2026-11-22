@@ -1,0 +1,626 @@
+12.7 Catalog of Layers
+Below, we use the color blue to denote parameters and the color red to denote data/activations (inputs and outputs to each layer).
+
+We color equations in this way only in this chapter, to make clear the roles of different variables. However, be on the lookout for these colors in figures later in the book. We will often draw activations in red and parameters in blue.
+
+12.7.1 Linear Layers
+Linear layers are the workhorses of deep nets. Almost all parameters of the network are contained in these layers; we call these parameters the weights and biases. We have already introduced linear layers previously. They look like this:
+
+
+
+(12.17)
+
+12.7.2 Activation Layers
+
+Figure 12.16: Common pointwise nonlinearities.
+
+If a net only contained linear layers then it could only compute linear functions. This is because the composition of N linear functions is a linear function. Activation layers add nonlinearity. Activation layers are typically pointwise functions, applying a scalar to scalar mapping on each dimension of the input vector. Typically parameters of these layers, if any, are not learned (but they can be). Some common activation layers are defined below and are plotted in figure 12.16:
+
+
+
+(12.18)
+
+
+
+(12.19)
+
+
+
+(12.20)
+
+
+
+(12.21)
+
+
+
+(12.22)
+
+12.7.3 Normalization Layers
+Normalization layers add another kind of nonlinearity. Instead of being a pointwise nonlinearity, like in activation layers, they are nonlinearities that perturb each neuron based on the collective behavior of a set of neurons. Let's start with the example of batch normalization (batchnorm) [230].
+
+Batchnorm standardizes each neural activation with respect to its mean and variance over a batch of datapoints. Mathematically,
+
+
+
+(12.23)
+
+Recall from statistics that the standard score of a draw of a random variable is how many standard deviations it differs from the mean: z = .
+
+where γ and β are learned parameters of this layer that maintain expressivity so that the layer can output values with non-zero mean and non-unit variance. Most commonly batchnorm is applied using training batch statistics to compute the mean and variance, which change batch to batch. At test time, aggregate statistics from the training data are used. However, using test batch statistics can be useful for achieving invariance to changes in the statistics from training data to test data [492].
+
+There are numerous other normalization layers that have been defined over the years. Two more that we will highlight are L2 normalization and layer normalization (layernorm) [26]. L2 normalization projects the inputs onto the unit hypersphere, which useful for bounding the activations to unit vectors:
+
+
+
+(12.24)
+
+Layernorm is similar except that it standardizes the vector of input activations:
+
+
+
+(12.25)
+
+
+
+(12.26)
+
+
+
+(12.27)
+
+Notice that layernorm, like L2-normalization, maps the activation vector to the surface of a hypersphere, but it also centers the activations to have zero mean, and then scales and shifts the activations via γ and β. As an exercise, see if you can write layernorm using L2-normalization as one of the steps.
+
+Notice that layernorm also looks quite similar to batchnorm. Both standardize activations but do so with respect to different statistics. Layernorm computes a mean and variance over elements of a datapoint xin, and will do so separately for each such datapoint in a batch. Batchnorm computes the mean and variance per channel over datapoints in a batch. If we have a batch stored in the tensor , then what layernorm does looks just like a “transpose” of what batchnorm does. Batchnorm standardizes each element of the tensor by the mean and variance of its column. Layernorm standardizes each element by the mean and variance of its row:
+
+
+Figure 12.17: Batchnorm vs layernorm. Gray indicates the region over which mean and variance are computed. See also Figure 2 of [511] for more such visualizations.
+
+One issue with batchnorm is that it requires processing a batch of datapoints all at once, and introduces a dependency between each datapoint in the batch. This violates the principle that datapoints should be processed independently and identically (iid), and this can lead to bugs if your method relies on the iid assumption. Layernorm does not have this problem and does indeed process each datapoint in an iid fashion.
+
+12.7.4 Output Layers
+The last piece we need is an output layer that maps a neural representation—a high-dimensional array of floating point numbers—to a desired output representation. In classification problems, the desired output is a class label, and the most common output operation is the softmax function, which we have already encountered in previous chapters. In image synthesis problems, the desired output is typically a 3D array with dimensions N × M × 3, and values in the range [0, 255]. A sigmoid multiplied by 255 is a typical output transformation for this setting. The equations for these two layers are:
+
+
+
+(12.28)
+
+
+
+(12.29)
+
+In the softmax definition we have added a temperature parameter τ, which is used to scale how peaky, or confident, the predictions are.
+
+The output layer is the input to the loss function, thus completing our specification of the deep learning problem. However, to use the outputs in practice requires translating them into actual pictures, or actions, or decisions. For a classification problem, this might mean taking the argmax of the softmax distribution, so that we can report a single class. For image prediction problems, it might mean rounding each output to an integral value since common image formats represent RGB values as integers.
+
+There are of course many other output transformations you can try. Often, they will be very problem specific since they depend on the structure of the output space you are targeting.
+
+
+24 Convolutional Neural Nets
+24.1 Introduction
+The neural nets we saw in chapter 12 are designed to process generic data. But in many domains the data has special structure, and we can design neural net architectures that are better suited to exploiting that structure. Convolutional neural nets, also called convnets or CNNs, are a neural net architecture especially suited to the structure in visual signals.
+
+The key idea of CNNs is to chop up the input image into little patches, and then process each patch independently and identically. The gist of this is captured in figure 24.1:
+
+
+Figure 24.1: CNNs as patch processing. Photo source: Fredo Durand.
+
+CNNs are also well suited to processing many other spatial or temporal signals, such as geospatial data or sounds. If there is a natural way to scan across a signal, processing each windowed region separately, then CNNs may be a reasonable choice.
+
+Each patch is processed with a classifier module, which is a neural net. Essentially, this neural net scans across the patches in the input and classifies each. The output is a label for each patch in the input image. If we rearrange these predictions back into the shape of the input image and color code them, we get the below input-output mapping (figure 24.2):
+
+
+Figure 24.2: Input-output mapping of a CNN.
+
+Notice that this is quite different than the neural nets we saw in chapter 12, which output a single prediction an the entire image; CNNs output a two-dimensional (2D) array of predictions.
+
+We may also chop up the image into overlapping patches. If we do this densely, such that each patch is one pixel offset from the last, we get a full resolution image of predictions (figure 24.3):
+
+
+Figure 24.3: Dense input-output mapping.
+
+Now that looks impressive! This CNN solved a task known as semantic segmentation, which is the task of assigning a class label to each pixel in an image. One reason CNNs are powerful is because they map an input image to an output image with the same shape, rather than outputting a single label like in the nets we saw in previous chapters. CNNs can also be generalized to input and output other kinds of structures. The key property is that the output matches the topology of the input: an N-dimensional (ND) tensor of inputs will be mapped to an ND tensor of outputs.
+
+Keeping in mind that chopping up and predicting is really all a CNN is doing, we will now dive into the details of how they work.
+
+24.2 Convolutional Layers
+CNNs are neural networks that are composed of convolutional layers. A convolutional layer transforms inputs xin to outputs xout by convolving xin with one or more filters w. A convolutional layer with a single filter looks like this:
+
+
+
+(24.1)
+
+where w is the kernel and b is the bias; θ = [w, b] are the parameters of this layer.
+
+In this chapter, we deviate slightly from our usual notation and use lowercase for convolutional filter w, regardless of whether the kernel is a 1D array, a 2D array, or an ND array.
+
+Recalling the definition of the operator ⋆ from chapter 15, we give here an example of a convolutional layer over a 2D array xin, using a square kernel of size K × K:
+
+
+
+(24.2)
+
+“Convolutional” layers in deep nets are typically actually defined as cross-correlations (⋆) and we stick to that convention in this book. We need not worry about the misnomer because whether you implement the layers with convolution or cross-correlation usually makes no difference for learning. This is because both span an identical hypothesis space (any cross-correlation can be converted to an equivalent convolution by flipping the filter horizontally and vertically).
+
+As discussed in chapter 15, convolution is just a special kind of linear transform. Similarly, a convolutional layer is just a special kind of linear layer. It is a linear layer whose matrix W is Toeplitz. We can view it either as a matrix or as a neural net, as shown in figure 24.4, which shows the case of a one-dimensional (1D) convolution over a 1D signal xin, with zero bias.
+
+
+Figure 24.4: Two equivalent visualizations of a convolutional layer.
+
+We already saw that convolutional filters are useful for image processing in parts IV and V. In those parts, we introduced a variety of hand-designed filter banks with useful properties. A CNN instead learns an effective filter bank.
+
+24.2.1 Multi-Input, Multi-Output Convolutional Layers
+In image processing, convolution usually refers to filtering a 1-channel signal and producing a 1-channel output, e.g., filtering a grayscale image and producing a scalar-valued response image. In neural networks, convolutional layers are more general, and typically map a multichannel input to a multichannel output. In this section we define how to handle multichannel inputs, then how to handle multichannel outputs, and then put them together to define the fully general convolutional layer.
+
+Multichannel inputs Suppose we have an RGB image xin ∈ ℝ3×N×M. To apply a convolutional layer to such a multichannel image we simply use a multichannel filter w ∈ ℝC×K×K, and filter each input channel with the corresponding filter channel, then sum the responses:
+
+
+
+(24.3)
+
+Multichannel outputs Above we saw a convolutional layer with just a single filter. More commonly each convolutional layer in a neural network will apply a set of filters, i.e. a filter bank.
+
+We introduced filter banks in chapter 22. The difference here is that in CNNs the filter weights are learned.
+
+If we have a bank of C filters w0, …, wC–1, and apply them to a grayscale input image xin ∈ ℝN×M we get C output images:
+
+
+
+(24.4)
+
+
+
+(24.5)
+
+Now xout is an image with C channels. Each channel is the response of the input image to one of the filters.
+
+We use the term “image” to refer to any 2D array of measurements or features. An image does not have to be a conventional photograph.
+
+We call each of these channels a feature map, as it shows some features of the input, such as where the vertical edges are.
+
+Multi-Input, Multi-Output Putting both of the above together, we can define a general convolutional layer that maps a signal with Cin input channels to a signal with Cout output channels. Here is what this looks like for an image , where c2 indexes the output channel, with c2 ∈ {0, …, Cout – 1}:
+
+
+
+(24.6)
+
+Notation for multichannel convolutions can get hard to keep track of, so let's spell out a few of the pieces here, which are also visualized in figure 24.5:
+
+xin[c1, :, :] is the c1-th channel of the input signal.
+The filter bank is Cout filters, [w[:, 0, :, :], …, w[:, Cout – 1, :, :]], each of which applies one convolutional filter per input channel and then sums the responses over all these filters.
+This convolutional layer maps inputs  to outputs .
+The filter bank is represented by a tensor , where K is the (spatial, square) kernel size.
+
+Figure 24.5: Multichannel convolution.
+
+It's important to get comfortable with the shapes of the data and parameter tensors that get processed through different neural architectures. This is essential when designing and building these architectures, and when analyzing and debugging them. Let's go through an example with concrete numbers. Consider data xin, which is an RGB image of size 128 × 128 pixels. We will pass it through a convoluational layer that applies a bank of 3 × 3 filters (this refers to the spatial extent of the filters). We omit the bias terms for simplicity. The output ends up being a 96 × 128 × 128 tensor, as shown in figure 24.6.
+
+
+Figure 24.6: A convolutional layer that applies a bank of 3 × 3 filters. How many parameters does each filter have? How many filters are in the filter bank? Source: created by Jonas Wulff.
+
+To check your understanding, you should be able to answer the following questions:
+
+1. How many parameters does each filter have? (A) 9, (B) 27, (C) 96, (D) 864
+2. How many filters are in the filter bank? (A) 3, (B) 27, (C) 96, (D) can't say
+The answers are given in the footnote.10
+
+24.2.2 Strided Convolution
+Convolutional layers, as defined previously, maintain the spatial resolution of the signal they process. However, commonly it is sufficient, or even desirable, to output a lower resolution. This can be achieved with strided convolution:
+
+
+
+(24.7)
+
+where sn and sm are the strides in the vertical and horizontal directions, respectively.
+
+Here and below, we define operations for the simplest case of convolution of a single square filter with a single channel 2D signal. All these operations can be straightforwardly extended for the multichannel in, multichannel out case, and for ND signals, and for non-square kernels. We leave it as an exercise for the reader to write out these variations as needed.
+
+Commonly we use the same stride sn = sm = s. A convolution layer with these strides performs a mapping . In order to make this mapping well-defined, we require that N or M are divisible by sn and sm, respectively; if they are not, we may may pad (or crop) the input until they are.
+
+Strided convolution looks like this (figure 24.7):
+
+
+Figure 24.7: Strided convolution.
+
+Strided convolutions can significantly reduce the computational cost and memory requirements when a neural network is large. However, strided convolution can decrease the quality of the convolution. Let's look at one concrete example where the kernel is the 2D Laplacian:
+
+
+
+(24.8)
+
+As we saw in chapter 18, this filter detects boundaries on images. Figure 24.8 shows an input image, and the result of strided convolution with the Laplacian kernel with strides 1, 2, and 4. The second row shows the magnitude of the discrete Fourier transforms (DFT).
+
+
+Figure 24.8: Strided convolution results and their Fourier transforms.
+
+The result with stride 1 looks fine, and it is the output we would expect. However, stride 2 starts showing some artifacts on the boundaries, and stride 4 shows very severe artifacts, with some boundaries disappearing. The DFTs make the artifacts more obvious. In the stride 2 result we can see severe aliasing artifacts that introduce new lines in the Fourier domain that are not present in the DFT of the input image.
+
+One can argue that these artifacts might not be important when the kernel is being learned. Indeed, the learning could search for kernels that minimize the artifacts due to aliasing as those probably increase the loss. Also, as each layer is composed of many channels, the set of learned kernels could learn to compensate for the aliasing produced by other channels. However, this reduces the space of useful kernels, and the learning might not succeed in removing all the artifacts.
+
+24.2.3 Dilated Convolution
+Dilated convolution is similar to strided convolution but spaces out the filter itself rather than spacing out where the filter is applied to the image:
+
+
+
+(24.9)
+
+Here we dilate by factor dk in both spatial dimensions but we could choose a different dilation in each dimension. Or, we could even dilate in the channel dimension, if we were using a multichannel convolution, but this is uncommon.
+
+An example of a dilated filter is visually shown in figure 24.9:
+
+
+Figure 24.9: Dilated convolution. Dark gray cells have value 0.
+
+As can be seen in the visualization, dilation is a way to achieve a filter with large kernel while only requiring a small number of weights. The weights are just spaced out so that a few will cover a bigger region of the image.
+
+As was the case with strided convolution, dilation can also introduce artifacts. Let's look at one example in detail that illustrates the effect of dilation on a filter. Let's consider the blur kernel, b2,2:
+
+
+
+(24.10)
+
+This filter blurs the input image by computing the weighted average of pixel intensities around each pixel location. But, dilation transforms this filter in ways that change the behavior of the filter, which does not behave as a blur filter any longer.
+
+We saw that the 1D signal [–1, 1, –1, …] convolved with [1, 2, 1] outputs zero. However, check what happens when we convolve the input with the dilated kernel [1, 0, 2, 0, 1].
+
+The next figure shows the kernel with dilations dk = 1, dk = 2, and dk = 4 together with the magnitude of the DFT of the three resulting kernels (figure 24.10).
+
+
+Figure 24.10: Dilated filters and their Fourier transforms.
+
+When using the original binomial filter (which corresponds to dk = 1) the DFT shows that the filter is a low-pass filter. When applying dilation (dk = 2) the DFT changes and it is not unimodal anymore. It has now eight additional local maximum in high spatial frequencies. With dk = 4, the DFT reveals an even more complex frequency behavior. Figure 24.11 shows one input image and the result of the dilated convolutions with the blur kernel, b2,2, with dilations dk = 1, dk = 2, and dk = 4.
+
+
+Figure 24.11: Result of the dilated convolutions with the blur kernel, b2,2, with dilations dk = 1, dk = 2, and dk = 4.
+
+In summary, using dilation increases the size of the convolution kernels without increasing the computations (which is the original desired property) but it reduces the space of useful kernels (which is an undesired property).
+
+There are ways in which dilation can be used to increase the family of useful filters. For instance, by composing three convolutions with dk = 1, dk = 2, and dk = 4 together (figure 24.12), one can create a kernel that can switch during learning between high and low spatial frequencies and small and large kernels.
+
+
+Figure 24.12: Convolving dilated filters creates a new filter that can measure effects at a mixture of frequencies.
+
+This results in a kernel with a size of 9 × 9 (81 values) defined by 27 values. The relative computational efficiency increases when we cascade more filters with higher levels of dilation. Figure 24.13 shows several multiscale kernels that can be obtained by the convolutions of three dilated kernels. Can you guess which kernels were used?
+
+
+Figure 24.13: Example kernels that each result from convolving three filters.
+
+As the figure shows, the cascade of three dilated convolutions can generate a large family of filters with different scales, orientations, shifts, and also other patterns such as corner detectors, long edge detectors, and curved edge detectors. The last four kernels shows the result of convolving three random kernels, which provides further illustration of the diversity of kernels one can build. Each kernel is a 3 × 3 array sampled from a Gaussian distribution.
+
+24.2.4 Low-Rank Filters
+Dilation is one way to create a big filter that is parameterized by just a small number of weights, that is, a low-rank filter. This trick can be useful in many contexts where we know that good filters have low-rank structure. Dilation uses this trick to make big kernels, which can capture long-range dependences.
+
+Separable filters are another kind of low-rank filter that is useful in many applications (see chapter 16). We can create a convolutional layer with separable filters by simply stacking two convolutional layers in sequence, with no other layers in between. The first layer is a filter bank with K × 1 kernels and the second uses 1 × K kernels. The composition of these layers is equivalent to a single convolutional layer with K × K separable filters. Two examples of such separable filters are given below (figure 24.14):
+
+When convolving one row and one column vector, w= uT ◦ v, the result is the outer product: w [n, m] = u [n] v [m].
+
+
+Figure 24.14: Two examples of separable filters.
+
+Some important kernels are nonseparable but can be approximated by a linear combination of a small number of separable filters. For instance, the Gaussian Laplacian is nonseparable but can be approximated by a separable filter as shown here (figure 24.15):
+
+
+Figure 24.15: Approximating a Gaussian Laplacian filter as the outer product of two 1D filters.
+
+The diagonal Gaussian derivative is another nonseparable kernel. When using a 3 × 3 kernel to approximate it we have:
+
+
+
+(24.11)
+
+But we know from chapter 18 that this kernel can be written as a linear combination of two separable kernels: w = Sobelx + Sobely, as defined in equation (18.22). In general, any M × N filter can be decomposed as a linear sum of min(N, M) separable filters. The separable filters can be obtained by applying the singular value decomposition (SVD) to the kernel array w. The SVD results in three matrices, U, S and V, so that w = USVT, where the columns of U and V are the separable 1D filters and the diagonal values of the diagonal matrix S are the linear weights. Computational benefits are only obtained when using small linear combinations for large kernels. Also, in a neural network, one could use only separable filters for all the units and the learning could discover ways of combining them in order to build more complex, nonseparable kernels.
+
+24.2.5 Downsampling and Upsampling Layers
+In chapter 23 we saw image pyramids and showed how they can be used for analysis and synthesis. CNNs can also be structured as analysis and synthesis pyramids, and this is a very powerful tool. To create a pyramid we just need to introduce a way of downsampling the signal during analysis and upsampling during synthesis. In CNNs this is done with downsampling and upsampling layers.
+
+Downsampling layers transform the input tensor to an output tensor that is smaller in the spatial dimensions: . We already saw one kind of downsampling layer, strided convolution, which is equivalent to convolution followed by subsampling. Another common kind of downsampling layer is pooling, which we will encounter in section 24.3.1.
+
+Upsampling layers perform the opposite transformation, outputting a tensor that is larger in the spatial dimensions than the input: . One kind of upsampling layer can be made as the analogue of strided convolution. Strided convolution convolves then subsamples; this upsampling layer instead dilates the signal then convolves. Starting with a blank image of zeros, h = 0, we set:
+
+
+
+(24.12)
+
+
+
+(24.13)
+
+This equation applies for all integer values of n ∈ {1, …, N} and m ∈ {1, …, M}.
+
+Sometimes the combination of these two layers is called an UpConv layer or a deconvolution layer (but note that deconvolution has a different meaning in signal processing).
+
+24.3 Nonlinear Filtering Layers
+All the operations we have covered above are linear (or affine). It is also possible to define filters that are nonlinear. Like convolutional filters, these filters slide across the input tensor and process each window identically and independently, but the operation they perform is a nonlinear function of the local window.
+
+24.3.1 Pooling Layers
+Pooling layers are downsampling layers that summarize the information in a patch using some aggregate statistic, such as the patch's mean value, called mean pooling, or its max value, called max pooling, defined as follows:
+
+
+
+(24.14)
+
+
+
+(24.15)
+
+The N (i) indicates the set of indices in the same patch as index i.
+
+Like all downsampling layers, pooling layers can be used to reduce the resolution of the input tensor, removing high-frequency information in the signal. Pooling is also particularly useful as a way to achieve invariance. Convolutional layers produce outputs that are equivariant to translations of their input. Pooling is a way to convert equivariance into invariance. For example, suppose we have run a convolutional filter that detects vertical edges. The output is a response map that is large wherever there was a vertical edge in the input image. Now if we run a max pooling filter across this response map, it will coarsen the map, resulting in a large response anywhere near where there was a vertical edge in the input image. If we use a max pooling filter with large enough neighborhood N, the output will be invariant to the location of the edge in the input image.
+
+Pooling can also be performed across channels, and this can be a way to achieve additional kinds of invariance. For example, suppose we have a convolutional layer that applies a filter bank of oriented edge detector filters, where each filter looks for edges at a different orientation. Now if we max pool across the channels output by this filter bank, the resulting feature map will be large wherever an edge of any orientation was found. Normally, we are not looking for edges but for more complicated patterns, but the same logic applies. First run a bank of filters that look for the pattern at k different orientations. Then pool across these k channels to detect the pattern regardless of its orientation. This can be a great way for a CNN to recognize objects even if they appear with various rotations within the image. Of course we usually do not hand-define this strategy but it is one the CNN can learn to use if given channelwise pooling layers.
+
+24.3.2 Global Pooling Layers
+One extreme of pooling is to pool over the entire spatial extent of the feature map. Global pooling is a function that maps a C × M × N tensor into a vector of length C, where C is the number of channels in the input.
+
+Global pooling is generally used in layers very close to the output. As before, global pooling can be global average pooling, averaging over all the responses of the feature map, or global max pooling, taking the max of the feature map.
+
+Global pooling removes spatial information from each channel. However, spatial information about input features might be still be available within the output vector if different channels learn to be sensitive to features at different spatial positions.
+
+24.3.3 Local Normalization Layers
+Another kind of nonlinear filter is the local normalization layer. These layers normalize each activation in a feature map by statistics the adjacent activations within some neighborhood. There are many different choices for the type of normalization (L1 norm, L2 norm, standardization, etc.) and many different choices for the shape of the neighborhood, such as a square patch in the spatial dimensions, a set of channels, and so on. Each of these choices leads to different kinds of normalization filters with different names. One that is historically important but no longer frequently used is the local response normalization, or LRN, filter that was introduced in the AlexNet paper [279]. This filter has the following form:
+
+
+
+(24.16)
+
+where α, β, γ, and l are hyperparameters of the layer. This layer normalizes each activation by the sum of squares of the activations in a window of adjacent channels.
+
+Although local normalization is a common structure within the brain, it is not very frequently used in current neural networks, which more often use global normalization layers like batchnorm or layernorm (which we saw in chapter 12).
+
+24.4 A Simple CNN Classifier
+CNNs are deep nets that stack convolutional layers in a series, interleaved with nonlinearities. CNNs also frequently use downsampling and upsampling layers, pooling layers, and normalization layers, as described above.
+
+CNNs come in a large variety of architectures, each suited to a different kind of problem. We will see some of these architectures in section 24.11. For now we will focus on just one simple architecture that is suited to image classification. This architecture progressively downsamples the image until the last layer makes a single global prediction of the image label (figure 24.16):
+
+
+Figure 24.16: A CNN architecture for image classification. Photo source: Fredo Durand.
+
+We will now walk through an example of such a classifier. Let x ∈ ℝM×N be a black and white image. To process this image, we could use a simple CNN with two convolutional layers, defined as follows:
+
+
+
+(24.17)
+
+
+
+(24.18)
+
+
+
+(24.19)
+
+
+
+(24.20)
+
+
+
+(24.21)
+
+Note that these equations apply for all c ∈ {0, …, C – 1}, n ∈ {0, …, N – 1} and m ∈ {0, …, M – 1}.
+
+This network has one convolutional layer with C channels followed by a relu layer. The next layer performs spatial global average pooling (gap), and each channel gets projected into a single number that contains the sum of the outputs of the relu. This results in a representation given by a vector of length C. This vector is then processed by a fully connected layer (fc). A fully connected layer is simply another name for a linear layer that is full rank, that is, every output neuron is connected to every input neuron, and the mapping is described by a K × C matrix (plus a bias).
+
+This neural net could be used to solve a K-way image classification problem (because the output is a K-way softmax for each input image). We could train it using gradient descent to find the parameters θ = [w1, …, wC, b1, …, bC, W, c] that optimize a cross-entropy loss over training data.
+
+Such a network is also very easy to define in code, once we have a library of primitives for basic operations like convolution and softmax:
+
+
+
+24.5 A Worked Example
+In this section, we will analyze the simple network described in section 24.4, trained to discriminate between horizontal and vertical lines. Each subsection will tackle one aspect of the analysis that should be part of training any large system: (1) training and evaluation, (2) visualize and understand the network, (3) out-of-domain generalization, and (4) identifying vulnerabilities.
+
+24.5.1 Training and Evaluation
+Let's study one simple classification task. We design a simple image dataset that contains images with lines. The lines can be horizontal or vertical. Each image will contain only one type of line.
+
+We want to design a CNN that will classify the image according to the orientation of the lines that it contains. We define the two output classes as: 0 (vertical) and 1 (horizontal). A few samples from the training set are shown in figure 24.17.
+
+
+Figure 24.17: A sample of images from the training set. The training set defines the concept we want to learn. In this case we look for lines. But images of lines might not be enough to describe the concept of a line. What is a line? This lack of a precise definition will haunt us later.
+
+To solve this problem we use the CNN defined before with two convolutional channels C = 2 in the first layer. Once we train the network, we can see that it has solve the task perfectly and that the output on the test set is 100 percent correct (there are only three errors out of 10,000 test images). Example images from the test set are shown in figure 24.18.
+
+
+Figure 24.18: A sample of images from the test set. The predicted label is shown at the top.
+
+24.5.2 Network Visualization
+What has the network learned? How is it solving the problem? One important part of developing a system is to have tools to prove, understand, and debug it.
+
+To understand the network it is useful to visualize the kernels. Figure 24.19 shows the two learned 9 × 9 kernels. The first one looks like an horizontal derivative of a Gaussian filter (as we saw in chapter 18) and the second one looks like a vertical derivative of a Gaussian (maybe closer to a second derivative). In fact, the DFT of each kernel shows that they are quite selective to a particular band on frequency content in the image.
+
+
+Figure 24.19: Visualization of the learned kernels.
+
+The fully connected layer has learnt the weights:
+
+
+
+(24.22)
+
+This corresponds to two channel oppositions: the first feature is the vertical output minus the horizontal output, and the second feature computes the horizontal output minus the vertical one.
+
+24.5.3 Out-of-Domain Generalization
+What do we learn by analyzing how the trained network works? One interesting outcome is that can we predict how the network we defined before generalizes beyond the distribution of the training set, to out-of-domain test samples.
+
+Another term for out-of-domain is out-of-distribution.
+
+For instance, it seems natural to think that the network should still perform well in classifying whether the image contains vertical or horizontal structures even if they are not lines. We can test this hypothesis by generating images that match our idea of orientation. The following test images (figure 24.20) contain different oriented structures but no lines, and still captures our notion of what should be the correct generalization of the behavior.
+
+
+Figure 24.20: Out-of-domain test examples. The predicted label is shown at the top.
+
+In fact, the network seems to perform correctly even with these new images that come from a distribution different from the training set.
+
+24.5.4 Identifying Vulnerabilities
+Does the network solve the task that we had in mind? Can we predict which inputs will make the output fail? Can we produce test examples that to us look right but for which the network produces the wrong classification output? The goal of this analysis is to identify weaknesses in the learned representation and in our training set (missing training examples, biases in our data, limitations of the architecture, etc.).
+
+We saw that the output of the first layer does not really look for lines, instead it looks at where the energy is in the Fourier domain. So, we could fool the classifier by creating lines that for us look like vertical lines, but that have the energy content in the wrong side of the Fourier domain. We saw one trick to do this in chapter 16: modulation. If we multiply an image containing horizontal lines, by a sinusoidal wave, cos(πn/3), we can move the spectral content horizontally as shown in figure 24.21.
+
+
+Figure 24.21: Creating a new out-of-domain test image obtained by multiplying an in-domain test image with horizontal lines (left image its DFT) with a sinusoidal wave. The resulting image and its DFT are shown on the right).
+
+The lines still look horizontal to us, but their spectral content now is higher in the region that overlaps with the vertical line detector learned by the network. Indeed, when the network processes images that have lines with this sinusoidal texture, it produces the wrong classification results for all the images (figure 24.22)!
+
+
+Figure 24.22: Classification results on out-of-domain test images created by modulation.
+
+We have just designed an adversarial example manually! The question then could be as follows: If it is not detecting line orientations, what is it really detecting? Our analysis of the learned kernels had the answer.
+
+For complex architectures, adversarial examples are obtained as an optimization problem: What is the minimal perturbation of an input that will produce the wrong output in the network?
+
+One way of avoiding this would be to introduce these types of images in the training set and to repeat the whole process.
+
+24.6 Feature Maps in CNNs
+One of the most important concepts when working with CNNs is the feature map. A feature map can be a channel of the output of a conv layer (as we defined above) or it can refer to the entire stack of channels at some layer of a network. The idea is that these are features of the input data and the features are arranged in a map – an array that matches the shape of the input data. For images, feature maps are 2D spatial arrays, for videos they are 3D space-time arrays, and so forth.
+
+Figure 24.23 shows the interplay between feature maps and filter banks in a CNN:
+
+
+Figure 24.23: The interplay between feature maps and filters banks in a CNN. You can think of the input image itself as an R, G, B feature map and the output logits as a 1x1 resolution feature map with class logits as the channels.
+
+The input to the network is an image and the output is a vector of logits. We can actually think of these inputs and outputs as feature maps as well: the input is just a feature map with red, green, and blue channels and the output is a 1x1 resolution feature map with class logits as the channels.
+
+Now let's look at the feature maps in a real network, AlexNet [279]. Figure 24.24 shows what these look like after the first and second convolutional layer of the network:
+
+
+Figure 24.24: A selection of feature maps and filters in AlexNet. The layer 1 filter with the orange dashed border slides over the input image and produces the layer 1 feature map with the orange dashed border. The layer 2 filter with the green dashed border slides over the layer 1 feature maps and produces the layer 2 feature map with the green dashed border.
+
+There are a few things to notice in this figure. First, the spatial resolution of the feature maps get lower as we go deeper into the network, and the number of channels increases. This is common in CNNs: each layer downsamples and adds channels to partially compensate for the reduction in resolution. Second, while on the first layer the feature maps are sensitive to basic patterns in the input image – edges, lines, etc – the maps become more abstracted as we go deeper. This is typical of image classifier networks: channels in the shallow layers capture basic image features and channels in the deeper layers increasingly correspond to class semantics (e.g., one channel might be a heatmap of where the “bird” pixels are).
+
+Figure 24.25 shows one more way to visualize feature maps. Rather than plotting the channels as a column of grayscale images, we run PCA to reduce the channel dimensionality to 3. Then we can directly render each feature map as a color image, with red showing the first priniciple component of each layer's feature map, green the second, and blue the third. We show this for 5 layers in three common networks, AlexNet, VGG16 [444], and ResNet18 [196].
+
+
+Figure 24.25: PCA visualization of feature maps in three convolutional networks. Because each of these networks has a different number of layers, we select 5 that are evenly spaced from the first to last convolutional feature map.
+
+24.7 Receptive Fields
+Receptive fields are another important concept when working with CNNs. In chapter 1, we learned about history of receptive fields in neuroscience. As a reminder, the receptive field of a neuron is the region of the input signal that the neuron is sensitive to, i.e. its support. In multilayer perceptrons (MLPs, chapter 12), the receptive field of each neuron is the entire input vector since MLPs use fully connected layers. In CNNs, on the other hand, each neuron only sees a portion of the input, since each output neuron on a conv layer is only connected to a subset of inputs to the conv layer, determined by the kernel size of the filter that produces that output.
+
+The receptive fields of two example neurons in a CNN are shown below (figure 24.26):
+
+
+Figure 24.26: Receptive fields in a CNN. The black filled neurons are within the receptive fields of each labeled neuron (left: x2[3], right: x1[5]).
+
+Notice that the receptive field grows the deeper we go into the network. To understand why, consider a CNN without nonlinearities. Then the l + 1-th layer is the composition of l convolutional filters. As we saw in section 15.4.1, composing filters results in a new filter with larger support (kernel size). The same happens in a CNN with pointwise nonlinearities, since pointwise operations do not affect receptive field (the outputs have the same receptive fields as the inputs). Further, whenever we have a downsampling layer by factor s, the receptive field of the output is s times larger than the receptive field of the input. Because of these properties, receptive field sizes can grow rapidly as we go deeper in CNNs. Generally we want that the final layer of the CNN has large enough receptive fields to see entire input image, so that output neurons are sensitive to all pixels in the input. This can be achieved with a gap layer, whose output will always have a receptive field size that covers the entire input.
+
+24.8 Spatial Outputs
+In section 24.4 we saw a CNN that outputs a single class probability vector for an image. What if we want to output a spatially varying map of predictions, like we discussed in the intro to this chapter? To achieve this, we can simply downsample less, so that the final layer of the CNN is a feature map that maintains higher spatial resolution. It is also important to remove any global pooling layers.
+
+An example is given below:
+
+
+
+(24.23)
+
+
+
+(24.24)
+
+
+
+(24.25)
+
+
+
+(24.26)
+
+In figure 24.27 we visualize this CNN (showing only a 1D slice of this 2D CNN):
+
+Notation reminder: nodes that are squares indicate that they represent multiple channels (each is a vector of neurons)
+
+
+Figure 24.27: A 1D slice of a CNN that maps an image to an image. The input is the photo of size 3 × N × M and the output is a class probability map of size K × N × M; we visualize the corresponding label map on the right (per-pixel argmax over output probabilities). The blue arrows are the learnable parameters. The gray arrows share the weights of the blue arrows.
+
+Although historically CNNs first became popular as image classifiers, this usage hides their real power. Rather than thinking of them as image-to-label architectures, think of them as image-to-image architectures.
+
+More generally, CNNs are X-to-X architectures for any domain X over which translation can be defined.
+
+24.9 CNN as a Sliding Filter
+The core of CNNs are the convolutional layers, and in this section we will consider a CNN with only conv layers interleaved with pointwise nonlinearities. Such a CNN is sometimes called a fully convolutional network or FCN [305]. What we will show below is that a whole FCN is just another sliding image filter.
+
+To see why, consider a CNN that processes a 1D signal, and outputs a feature map xL. Take two feature vectors in the output map, xL[:, i] and xL[:, j]. The feature vector at location i is some function, F, of the input patch in its receptive field, xL[:, i] = F(xin[:, RF(i)]), where RF returns the coordinates of the receptive field in the input image. It turns out that the feature vector at pixel j is produced by the same function, just applied to a different patch of the input: xL[:, j] = F(xin[:, RF(j)]).
+
+This is easiest to understand with a visual proof, which we give in figure 24.28 (pointwise nonlinearities are omitted for clarity):
+
+
+Figure 24.28: A CNN is a non-linear filter. Edge colors indicate shared weights; two edges with the same color have the same weight. The colors demonstrate that the same function F is applied to each patch of input nodes.
+
+To understand this property, first imagine the CNN has no pointwise nonlinearities. Then the entire CNN is just the composition of a sequence of convolutions, which itself is a convolution (by equation (15.16), convolving a signal with multiple filters in a row is equivalent to convolving the signal with a single equivalent filter). Therefore, a CNN with no nonlinearities is itself just a single big convolutional filter. The key property of such a system is that it processes each input patch independently and identically. Now notice that this key property is unchanged when we add pointwise nonlinearities, because they introduce no interaction between neurons or pixels (they are pointwise after all). Hence it follows that a complete CNN, made up only of convolutional layers and pointwies nonlinearities, is itself a nonlinear operator that applies the same transformation independently and identically to each patch of the input signal, i.e. a nonlinear filter!
+
+This is why, in the intro to this chapter, we visualized a CNN as chopping up an image into patches and applying the same “classifier” function to each patch.
+
+24.10 Why Process Images Patch by Patch?
+As we have seen above, a fully convoutional CNN can be thought of a function that processes each patch of the input independently and identically.
+
+Although some CNNs have non-convolutional layers, like gap and fc layers, what defines CNNs is the stack of fully convolutional layers, i.e. the convolutions and pointwise activations.
+
+In this section we will discuss why these two propties are useful for image processing.
+
+Property #1: Treating Patches as Independent This is a divide-and-conquer strategy. If you were to try to understand a complex problem, you might break it up into small pieces and solve each one separately. That's all a CNN is doing. We split up a big problem (i.e. “interpret this whole photo”) into a bunch of smaller problems (i.e. “interpret each small patch in the image”).
+
+Why is this a good strategy?
+
+1. The small problems are easier to solve than the original problem.
+2. The small problems can all be solved in parallel.
+3. This approach is agnostic to signal length, that is, you can solve an arbitrarily large problem just by breaking it down to bite size pieces and solving them “bird by bird” [281].
+Chopping up into small patches like this is sufficient for many vision problems because the world exhibits locality: related things clump together, that is, within a single patch; far apart things can often be safely assumed to be independent.
+
+Property #2: Processing Each Patch Identically For images, convolution is an especially suitable strategy because visual content tends to be translation invariant, and, as we learned in previous chapters, the convolution operator is also translation invariant.
+
+Typically, objects can appear anywhere in an image and look the same, like the birds in the photo from figure 24.1. This is because as the birds fly across the frame their position changes but their identity and appearance does not. More generally, as a camera pans across a scene, the content shifts in position but is otherwise unchanged.
+
+Because the visual world is roughly translation invariant, it is justified to process each patch the same way, regardless of its position (i.e., its translation away from some canonical center patch).
+
+Translation invariant just means we process each patch identically, using the same function f . Some texts instead use the term translation equivariant to describe convolutions. This places emphasis on the fact that if we shift the input signal by some translation, then the output signal will get shifted by the same amount. That is, if f is a convolution, we have the property:
+
+
+
+(24.27)
+
+24.11 Popular CNN Architectures
+We have now seen all the essential building blocks of CNNs. In this section we will treat these blocks like LEGOs and show how to piece them together to make a variety of useful architectures.
+
+24.11.1 Encoder and Decoders
+In chapter 23, we encountered image pyramids that include both an analysis pipeline, which converts an image into a multiscale representation of filter responses, and a synthesis pipeline, which reconstructs the image from the filter responses. Deep networks also may operate in either the analysis direction or the synthesis direction. In the context of deep networks, we call the analysis network an encoder and the synthesis network a decoder. An encoder maps from data to a representation of that data, which is usually lower dimensional, and a decoder performs the inverse operation, mapping from a representation back to the data.
+
+Encoder and decoder networks will appear many times in this book, and can be made from many different architectures, including those that are not neural nets. In the context of CNNs, encoders are typically nets that take an image as input and then downsample it, layer by layer, until producing a much lower-dimensional feature map as output. A decoder is the opposite, taking a set of low-dimensional features as input, then upsampling them, layer by layer, until producing an image as the final output. An example of an encoder is an image classifier and an example of a decoder is an image generator (covered in chapter 32). These two architectural patterns are shown in figure 24.29.
+
+
+Figure 24.29: A convolutional encoder (top) and a convolutional decoder (bottom). The exact ordering of the operations (e.g., downsample before or after the non-linearity) is just an example and may vary in different encoder and decoder models. The z is a feature map or vector of neural activations, and is sometimes called an embedding (see chapter 30).
+
+One powerful thing you can do with encoders and decoders is to put them together, forming an encoder-decoder. Such an architecture first encodes the input image into a low-dimensional representation, then decodes the representation back into an image output. This is therefore a suitable architecture for image-to-image problems, and it has a few advantages over the image-to-image CNNs we saw in section 24.8: 1) by downsampling, the internal feature maps are smaller, using less memory and computation, 2) encoder-decoders introduce an information bottleneck – i.e. the representation between the encoder and decoder is low-dimensional and can only transmit so much information – and this forces abstraction. This latter concept is one we will study in much greater detail in chapter 30, where we will see several benefits of compressing a signal. A schematic of the encoder-decoder architecture is shown in figure 24.30.
+
+
+Figure 24.30: Encoder-decoder architecture. In this example, the input is an image and the output is a segmentation map.
+
+24.11.2 U-Nets
+Encoder-decoders force the signal to pass through a bottleneck, and although this can be a good thing (as discussed above), it also makes the task of the decoder rather difficult. In particular, the decoder may fail to be able to output high frequency details; for a semantic segmentation network, the consequence could be that the predicted label map is very coarse.
+
+To circumvent this problem, we can add skip connections that shuttle information directly across blocks of layers in the net. A skip connection f is simply an identity pathway that connects two disparate layers of a net, f (x) = x.
+
+Adding skip connections to an encoder-decoder results in an architecture known as a U-Net [410]. In this architecture, skip connections are arranged in a mirror pattern, where layer l is connected directly to layer (L – l). The output of a skip connection must somehow be reintegrated into the network. U-nets do this by concatenating the activations from the prior layer to the activations on the later layer, along the channel dimension. This architecture can maintain the information-bottleneck of the encoder-decoder, with its incumbent benefits in terms of memory and compute efficiency and forced abstraction, while also allowing residual information to flow through the skip connections, thereby not sacrificing the ability to output high-frequency spatial predictions. U-Nets look a lot like the steerable pyramids from chapter 23, which also consistent of a downsampling analysis path followed by an upsampling synthesis path, with skip connections in between mirror image stages in the pathways. The main difference is that the U-Net has learned filters and nonlinearities. A schematic of a U-net is given in figure 24.31.
+
+
+Figure 24.31: U-net architecture. Each block contains a series of layers. The skip connections concatenate activations.
+
+24.11.3 ResNets
+Another popular architecture that uses skip connections is called Residual Networks or ResNets [196].
+
+See also Highway Networks [453], a related architecture that uses a form of skip connection but controlled by multiplicative gates.
+
+In the context of ResNets, skip connections are called residual connections. This kind of skip connection is added to the output of a block of layers F:
+
+
+
+(24.28)
+
+In a residual block like this, you can think of F as a residual that additively perturbs xin to transform it into an improved xout. If xout does not have the same dimensionality as xin, then we can add a linear mapping to convert the dimensions: xout = F(xin) + Wxin.
+
+It is easy for a residual block to simply perform an identity mapping, it just has to learn to set F to zero. Because of this, if we stack many residual blocks in a row, it can end up that the net learns to use only a subset of them. If we set the number of stacked residual blocks to be very large then the net can essentially learn how deep to make itself, using as many blocks as necessary to solve the task. ResNets often exploit this fact by being very deep; for example, they may be hundreds of blocks deep. Figure 24.32 depicts a 5 block deep ResNet.
+
+
+Figure 24.32: ResNet architecture. Each block contains a series of layers. The skip connections add activations from one block to the next.
+
+24.12 Concluding Remarks
+We will see in later chapters that several new kinds of models are recently supplanting CNNs as the most successful architectures for vision problems. One such architecture is the transformer (chapter 26). It may be tempting to think, “Why did we bother learning about CNNs then, if transformers are better!” The reason we cover CNNs is not because the exact architecture presented here will last, but because the underlying principles it embodies are ubiquitous in sensory processing. The two key properties mentioned in section 24.10 are in fact present in transformers and many other architectures beyond CNNs: transformers also include stages that process each patch identically and independently, but they interleave these stages with other stages that globalize information across patches. It comes down to preferences whether you want to call these newer architectures convolutional or not, and there is currently some debate about it in the community. For us it doesn't matter, because if we learn the principles we can recognize them in all the systems we encounter and need not get hung up on names.
+
+10. The answers are 1-B, 2-C.
