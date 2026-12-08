@@ -3,8 +3,10 @@
 - X_out = layer(X_in), where X_in is the input and X_out is the output.
 """
 
+from collections.abc import Iterator
+
 import numpy as np
-from numbers import Real
+from numpy.lib.stride_tricks import sliding_window_view
 
 from .error_message_template import format_type_error, format_value_error
 from .filter_bank import Binomial
@@ -19,67 +21,64 @@ class Layer:
     convolutions, activations, and pooling form one image-processing network.
     """
 
-    def input_channel(self):
+    def input_channel(self)->int | None:
         return None
         
-    def output_channel(self):
+    def output_channel(self)->int | None:
         return None
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         raise NotImplementedError
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         raise NotImplementedError
     
-    def catalog(self):
-        """return textbook classification"""
-        return None
-
-    def step(self, learning_rate, weight_decay = 0.0):
+    def step(self, learning_rate:float, weight_decay:float = 0.0)->None:
         """Parameter-free layers have nothing to update."""
 
-    def __call__(self, X_in):
+    def train(self, mode:bool | None=True)->Layer:
+        """Set training mode when a layer has mode-dependent behavior."""
+        return self
+
+    def eval(self)->Layer:
+        """Select evaluation mode."""
+        return self.train(False)
+
+    def __call__(self, X_in:np.ndarray)->np.ndarray:
         X_out = self.forward(X_in)
         self.input_shape = X_in.shape
         self.output_shape = X_out.shape
         return X_out
     
-    def __repr__(self):
+    def __repr__(self)->str:
         return f"{type(self).__name__}"
 
 
 class Network(Layer):
-    """Create a sequential network from layers.
 
-    Mathematically, the network composes functions in the supplied order and
-    applies the chain rule in reverse during backpropagation. In image
-    classification, this connects local feature extraction, nonlinear
-    transformations, and a classifier into one trainable model. Nested
-    networks let these stages be grouped into reusable blocks.
+    def __init__(self, *layers:Layer)->None:
+        """Create a sequential network from layers.
 
-    Args:
-        *layers: layers evaluated in the supplied order
+        Args:
+            *layers: layers evaluated in the supplied order
 
-    Returns:
-        Network applying layers forward and gradients in reverse order.
-    """
-
-    def __init__(self, *layers):
-        """Store the listed layers as a tuple."""
+        Returns:
+            A nested layer.
+        """
         self.layers = layers
 
-    def __len__(self):
+    def __len__(self)->int:
         """Return the number of direct child layers.
 
         A nested Network counts as one child.
         """      
         return len(self.layers)
 
-    def __getitem__(self, index):
+    def __getitem__(self, index:int)->Layer:
         """Return a direct child layer by index."""
         return self.layers[index]
 
-    def expand_layers(self):
+    def expand_layers(self)->Iterator[Layer]:
         """Yield non-Network layers recursively in execution order."""
         for layer in self.layers:
             if isinstance(layer, Network):
@@ -87,18 +86,18 @@ class Network(Layer):
             else:
                 yield layer
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         X_out = X_in
         for layer in self.layers:
             X_out = layer(X_out)
         return X_out
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         for layer in reversed(self.layers):
             grad = layer.backward(grad)
         return grad
 
-    def step(self, learning_rate, weight_decay=0.0):
+    def step(self, learning_rate:float, weight_decay:float=0.0)->None:
         """Apply gradient descent to every trainable layer."""
         if weight_decay < 0:
             raise ValueError(format_value_error(
@@ -106,6 +105,11 @@ class Network(Layer):
             ))
         for layer in self.layers:
             layer.step(learning_rate, weight_decay)
+
+    def train(self, mode:bool | None=True)->Network:
+        for layer in self.layers:
+            layer.train(mode)
+        return self
 
 
 class Conv(Layer):
@@ -140,7 +144,7 @@ class Conv(Layer):
         stride: int = 1, 
         padding: int | None = None, 
         initial_bias: np.ndarray | None = None,
-    ):
+    )->None:
         """Initialize a convolution layer
 
         Args:
@@ -196,10 +200,7 @@ class Conv(Layer):
                 ))
             self.b = np.array(b, dtype=float, copy=True)
 
-    def catalog(self):
-        return "Convolutional Layers; Multi-input, Multi-output 2D Convolution Linear Layer"
-
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         if len(self.input_shape) != 4:
             raise ValueError(format_value_error(
@@ -233,66 +234,167 @@ class Conv(Layer):
                 "at least 1 so the filter fits inside the padded input",
             ))
         self.output_shape = (batch, C_out, output_size, output_size)
-        output = np.zeros(self.output_shape)
-        for c in range(C_out):
-            for row in range(output_size):
-                for col in range(output_size):
-                    top = row * self.stride
-                    left = col * self.stride
-                    # Shape: (B, C_in, K, K); process all images together.
-                    patch = self.x_padded[:, :, top:top + K, left:left + K]
-                    # Sum input channels and spatial axes; keep the batch axis.
-                    # As in CNN cross-correlation, the kernels are not flipped.
-                    output[:, c, row, col] = (
-                        np.sum(patch * self.w[c], axis=(1, 2, 3)) + self.b[c]
-                    )
+        windows = sliding_window_view(self.x_padded, (K, K), axis=(2, 3))
+        windows = windows[:, :, ::self.stride, ::self.stride]
+        self.col = windows.transpose(0, 2, 3, 1, 4, 5).reshape(
+            batch * output_size * output_size, channels * K * K
+        )
+        output = self.col @ self.w.reshape(C_out, -1).T + self.b
+        output = output.reshape(batch, output_size, output_size, C_out)
+        output = output.transpose(0, 3, 1, 2)
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
             ))
-        self.dw = np.zeros_like(self.w)
-        self.db = np.zeros_like(self.b)
-        dx = np.zeros_like(self.x_padded)
         batch, C_out, output_size, _ = self.output_shape
+        channels = self.w.shape[1]
         K = self.w.shape[2]
-        for n in range(batch):
-            for c in range(C_out):
-                for row in range(output_size):
-                    for col in range(output_size):
-                        top = row * self.stride
-                        left = col * self.stride
-                        patch = self.x_padded[n, :, top:top + K, left:left + K]
-                        gradient = grad[n, c, row, col]
-                        # One filter sums contributions from all input-channel filter channels.
-                        self.dw[c] += gradient * patch
-                        self.db[c] += gradient
-                        # Overlapping patches contribute to the same input pixels.
-                        dx[n, :, top:top + K, left:left + K] += (
-                            gradient * self.w[c]
-                        )
+        grad_col = grad.transpose(0, 2, 3, 1).reshape(-1, C_out)
+        self.dw = (grad_col.T @ self.col).reshape(self.w.shape)
+        self.db = grad_col.sum(axis=0)
+        dx_col = (grad_col @ self.w.reshape(C_out, -1)).reshape(
+            batch, output_size, output_size, channels, K, K
+        ).transpose(0, 3, 1, 2, 4, 5)
+        dx = np.zeros_like(self.x_padded)
+        for row in range(K):
+            for col in range(K):
+                dx[:, :, row:row + output_size * self.stride:self.stride,
+                   col:col + output_size * self.stride:self.stride] += dx_col[:, :, :, :, row, col]
         input_size = self.input_shape[2]
         p = self.padding
         return dx[:, :, p:p + input_size, p:p + input_size]
 
-    def step(self, learning_rate, weight_decay = 0.0):
+    def step(self, learning_rate:float, weight_decay:float = 0.0)->None:
         self.w -= learning_rate * (self.dw + weight_decay * self.w)
         self.b -= learning_rate * self.db
 
 
-class L2Norm(Layer):
+class Norm(Layer):
 
-    def forward(self):
-        pass
+    def __init__(self, ord:int, axis:int | tuple[int, ...])->None:
+        """Apply Lp normalization over the specified axes.
+
+        Tips:
+            For input shaped (B, C, H, W):
+                axis=(2, 3): Normalize each channel independently over H and W.
+                axis=1: Normalize the channel vector at each spatial position.
+                axis=0: Warning!! This is not the Batch Norm.
+
+        Args:
+            ord: An integer specifying order of norm.
+            axis: An integer or a tuple(len<=2) of integers specifying the normalization axes.
+        """
+        if isinstance(ord, bool) or not isinstance(ord,int):
+            raise TypeError(format_type_error("ord", ord, "an int"))
+        if ord < 1:
+            raise ValueError(format_value_error("ord", ord, "a positive integer"))
+        if not isinstance(axis,tuple):
+            axis = (axis,)
+        if len(axis) not in (1, 2):
+            raise ValueError(format_value_error("axis", axis, "a tuple of length 1 or 2"))
+        for i in axis:
+            if isinstance(i, bool) or not isinstance(i,int):
+                raise TypeError(format_type_error("axis entry", i, "an int"))
+        self.axis = axis
+        self.ord = ord
+
+    def forward(self,X_in:np.ndarray)->np.ndarray:
+        trailing_axes = tuple(range(-len(self.axis), 0))
+        moved = np.moveaxis(X_in, self.axis, trailing_axes)
+        outer_shape = moved.shape[:-len(self.axis)]
+        vectors = moved.reshape(outer_shape + (-1,))
+        norm = np.linalg.norm(vectors, ord=self.ord, axis=-1, keepdims=True)
+        norm = norm.reshape(outer_shape + (1,) * len(self.axis))
+        self.norm = np.moveaxis(norm, trailing_axes, self.axis)
+        self.X_in = X_in.copy()
+        X_out = X_in / self.norm
+        self.X_out = X_out.copy()
+        return X_out
+
+    def backward(self,grad:np.ndarray)->np.ndarray:
+        norm_grad = np.sign(self.X_in) * (np.abs(self.X_in) / self.norm) ** (self.ord - 1)
+        projection = np.sum(grad * self.X_out, axis=self.axis, keepdims=True)
+        return (grad - norm_grad * projection) / self.norm
+
+class BatchNorm(Layer):
+
+    def __init__(self, gamma:float=1, beta:float=0, train: bool | None=True)->None:
+        """Standardize each neural activation with respect to its mean and variance over a bach of datapoints
+
+        X_out = gamma * [X_in - mean(X_in)] / std(X_in) + beta
+
+        Args:
+            gamma: a float used to initialzie (1, C_in, 1, 1) shaped learnable paramter tensor
+            beta: a float used to initialize (1, C_in, 1, 1) shaped learnable paramter tensor
+            train: initial training mode; None uses the default training mode
+    
+        """
+
+        if not isinstance(gamma, (int, float)):
+            raise TypeError(format_type_error("gamma", gamma, "an int or float"))
+        if not isinstance(beta, (int, float)):
+            raise TypeError(format_type_error("beta", beta, "an int or float"))
+        if train is not None and not isinstance(train, bool):
+            raise TypeError(format_type_error("train", train, "a bool or None"))
+        self.C_in = None
+        self.gamma = gamma
+        self.beta = beta
+        self.training = True if train is None else train
+        self.momentum = 0.1
+        self.eps = 1e-5
+        self.running_mean = None
+        self.running_var = None
+
+    def train(self, mode:bool | None=True)->BatchNorm:
+        self.training = mode
+        return self
+
+    def forward(self, X_in:np.ndarray)->np.ndarray:
+        if X_in.ndim != 4:
+            raise ValueError(format_value_error(
+                "input shape", X_in.shape, "(N, C, H, W)"
+            ))
+
+        if self.C_in is None:
+            self.C_in = X_in.shape[1]
+            self.gamma = np.full((1, self.C_in, 1, 1), self.gamma, dtype=float)
+            self.beta = np.full((1, self.C_in, 1, 1), self.beta, dtype=float)
+            self.running_mean = np.zeros((1, self.C_in, 1, 1))
+            self.running_var = np.ones((1, self.C_in, 1, 1))
+        if self.training:
+            mean = np.mean(X_in, axis=(0,2,3), keepdims=True)
+            var = np.var(X_in, axis=(0,2,3), keepdims=True)
+            self.running_mean += self.momentum * (mean - self.running_mean)
+            self.running_var += self.momentum * (var - self.running_var)
+        else:
+            mean = self.running_mean
+            var = self.running_var
+        if mean is None or var is None:
+            raise RuntimeError("BatchNorm statistics are not initialized")
+        self.std = np.sqrt(var + self.eps)
+        self.X_norm = (X_in - mean) / self.std
+        X_out = self.gamma * self.X_norm + self.beta
+        return X_out
+
+    def backward(self, grad:np.ndarray)->np.ndarray:
+        self.dgamma = np.sum(grad * self.X_norm, axis=(0,2,3), keepdims=True)
+        self.dbeta = np.sum(grad, axis=(0,2,3), keepdims=True)
+        grad_norm = grad * self.gamma
+        mean_grad = np.mean(grad_norm, axis=(0,2,3), keepdims=True)
+        mean_projection = np.mean(grad_norm * self.X_norm, axis=(0,2,3), keepdims=True)
+        return (grad_norm - mean_grad - self.X_norm * mean_projection) / self.std
+
+    def step(self, learning_rate:float, weight_decay:float=0.0)->None:
+        self.gamma -= learning_rate * (self.dgamma + weight_decay * self.gamma)
+        self.beta  -= learning_rate * self.dbeta
 
 
 
 class ReLu(Layer):
     """Create a rectified linear activation.
-
-    
 
     Args:
         None.
@@ -300,11 +402,11 @@ class ReLu(Layer):
     Returns:
         ReLu preserving input shape; negative values and the derivative at zero are zero.
     """
-    def forward(self,X_in):
+    def forward(self,X_in:np.ndarray)->np.ndarray:
         self.positive = X_in > 0
         return np.maximum(X_in,0)
 
-    def backward(self,grad):
+    def backward(self,grad:np.ndarray)->np.ndarray:
         return np.where(self.positive,grad,0)
 
 
@@ -323,8 +425,8 @@ class LeakyReLu(Layer):
         LeakyReLu preserving input shape.
     """
 
-    def __init__(self, alpha: float = 0.01):
-        if isinstance(alpha, bool) or not isinstance(alpha, Real):
+    def __init__(self, alpha: float = 0.01)->None:
+        if isinstance(alpha, bool) or not isinstance(alpha, (int, float, np.integer, np.floating)):
             raise TypeError(format_type_error("alpha", alpha, "a real number"))
         if not np.isfinite(alpha) or alpha < 0:
             raise ValueError(format_value_error(
@@ -332,13 +434,13 @@ class LeakyReLu(Layer):
             ))
         self.alpha = alpha
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         self.output_shape = X_in.shape
         self.positive = X_in > 0
         return np.where(self.positive, X_in, self.alpha * X_in)
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -363,7 +465,7 @@ class GELu(Layer):
         GELu preserving input shape, with backward matching the tanh approximation.
     """
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         self.output_shape = X_in.shape
         self.x = np.array(X_in, dtype=float, copy=True)
@@ -372,7 +474,7 @@ class GELu(Layer):
         )
         return 0.5 * self.x * (1.0 + self.tanh_term)
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -402,13 +504,13 @@ class Tanh(Layer):
         Tanh preserving input shape and mapping values into (-1, 1).
     """
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         self.output_shape = X_in.shape
         self.output = np.tanh(X_in)
         return self.output.copy()
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -436,7 +538,7 @@ class MaxPool(Layer):
     def __init__(self,
                 K: int = 3,
                 *,
-                stride: int | None = None):
+                stride: int | None = None)->None:
         """Initialize local pooling.
 
         Args:
@@ -456,7 +558,7 @@ class MaxPool(Layer):
         self.K = K
         self.stride = stride
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         if X_in.ndim != 4:
             raise ValueError(format_value_error(
@@ -490,7 +592,7 @@ class MaxPool(Layer):
                         output[n, c, row, col] = patch.flat[index]
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -529,7 +631,7 @@ class MeanPool(Layer):
     def __init__(self, 
                 K: int = 3,
                 *,
-                stride: int | None = None):
+                stride: int | None = None)->None:
         """Initialize local pooling.
 
         Args:
@@ -549,7 +651,7 @@ class MeanPool(Layer):
         self.K = K
         self.stride = stride
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         if X_in.ndim != 4:
             raise ValueError(format_value_error(
@@ -578,7 +680,7 @@ class MeanPool(Layer):
                 output[:, :, row, col] = patch.mean(axis=(2, 3))
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -613,7 +715,7 @@ class DownSample(Layer):
         Incomplete pooling windows are ignored. Low-pass weights are fixed.
     """
 
-    def __init__(self, s: int = 2, *, K: int = 3):
+    def __init__(self, s: int = 2, *, K: int = 3)->None:
         if isinstance(s, bool) or not isinstance(s, int):
             raise TypeError(format_type_error("s", s, "an integer"))
         if s < 1:
@@ -630,7 +732,7 @@ class DownSample(Layer):
         )
         self.pool = MeanPool(K=s, stride=s)
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         if X_in.ndim != 4:
             raise ValueError(format_value_error("input shape", X_in.shape, "(B, C, N, N)"))
         batch, channels, height, width = X_in.shape
@@ -647,7 +749,7 @@ class DownSample(Layer):
         self.output_shape = output.shape
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -676,14 +778,14 @@ class UpSample(Layer):
         No trainable parameters are created.
     """
 
-    def __init__(self, s: int = 2):
+    def __init__(self, s: int = 2)->None:
         if isinstance(s, bool) or not isinstance(s, int):
             raise TypeError(format_type_error("s", s, "an integer"))
         if s < 1:
             raise ValueError(format_value_error("s", s, "a positive integer"))
         self.s = s
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         if X_in.ndim != 4 or any(size < 1 for size in X_in.shape[1:]):
             raise ValueError(format_value_error(
                 "input shape", X_in.shape, "(B, C, H, W) with positive C, H, W"
@@ -693,7 +795,7 @@ class UpSample(Layer):
         self.output_shape = output.shape
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         if grad.shape != self.output_shape:
             raise ValueError(format_value_error(
                 "gradient shape", grad.shape, str(self.output_shape)
@@ -718,7 +820,7 @@ class GlobalAveragePool(Layer):
     Returns:
         GlobalAveragePool mapping (B, C, H, W) to (B, C).
     """
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         if X_in.ndim < 4 or X_in.shape[2] < 1 or X_in.shape[3] < 1:
             raise ValueError(format_value_error(
@@ -729,57 +831,13 @@ class GlobalAveragePool(Layer):
         self.output_shape = output.shape
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         height, width = self.input_shape[-2:]
         dx = np.zeros(self.input_shape)
         for n in range(self.input_shape[0]):
             for c in range(self.input_shape[1]):
                 dx[n, c, :, :] = grad[n, c] / (height * width)
         return dx
-
-
-class SoftMax(Layer):
-    """Create negative-score softmax: p_j = exp(-z_j) / sum_i exp(-z_i).
-
-    Normalize each sample's class scores into positive probabilities summing
-    to one, so they can represent mutually exclusive image classes and be
-    compared with labels using cross-entropy. Here scores act as costs:
-    lower scores receive higher probabilities. The layer stores stable log
-    probabilities for loss evaluation and propagates gradients during training.
-
-    Args:
-        None.
-
-    Returns:
-        SoftMax mapping scores (B, C), C > 0, to probabilities of the same shape.
-    """
-
-    def forward(self, X_in):
-        if X_in.ndim != 2 or X_in.shape[1] < 1:
-            raise ValueError(format_value_error(
-                "input shape", X_in.shape, "(B, C) with C > 0"
-            ))
-        self.input_shape = X_in.shape
-        output = np.zeros_like(X_in, dtype=float)
-        self.log_probabilities = np.zeros_like(X_in, dtype=float)
-        for n in range(X_in.shape[0]):
-            scores = -X_in[n]
-            shifted = scores - np.max(scores)
-            exp = np.exp(shifted)
-            output[n] = exp / np.sum(exp)
-            self.log_probabilities[n] = shifted - np.log(np.sum(exp))
-        self.probabilities = output
-        self.output_shape = output.shape
-        return output
-
-    def backward(self, grad):
-        if grad.shape != self.output_shape:
-            raise ValueError(format_value_error(
-                "gradient shape", grad.shape, str(self.output_shape)
-            ))
-        # Negative scores reverse the sign of the usual softmax derivative.
-        weighted_grad = np.sum(grad * self.probabilities, axis=1, keepdims=True)
-        return self.probabilities * (weighted_grad - grad)
 
 
 class FC(Layer):
@@ -803,12 +861,12 @@ class FC(Layer):
 
     def __init__(
         self,
-        C_in,
-        C_out,
+        C_in:int,
+        C_out:int,
         *,
-        seed = None,
-        b = None, 
-    ):
+        seed:int | None = None,
+        b:np.ndarray | None = None,
+    )->None:
         rng = np.random.default_rng(seed)
 
         # initialize w
@@ -824,18 +882,18 @@ class FC(Layer):
             self.b = np.array(b, dtype=float, copy=True)
         
 
-    def forward(self, X_in):
+    def forward(self, X_in:np.ndarray)->np.ndarray:
         self.input_shape = X_in.shape
         self.x = X_in
         output = X_in @ self.w + self.b
         self.output_shape = output.shape
         return output
 
-    def backward(self, grad):
+    def backward(self, grad:np.ndarray)->np.ndarray:
         self.dw = self.x.T @ grad
         self.db = grad.sum(axis=0)
         return grad @ self.w.T
 
-    def step(self, learning_rate, weight_decay = 0.0):
+    def step(self, learning_rate:float, weight_decay:float = 0.0)->None:
         self.w -= learning_rate * (self.dw + weight_decay * self.w)
         self.b -= learning_rate * self.db

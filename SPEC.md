@@ -407,35 +407,6 @@ Explicitly raises `ValueError`. Explicit checks cover `input shape`; unchecked i
 #### test_global_average_pool_five_dimensional_gradient
 
 
-### CNNTutorial.layers.SoftMax
-
-#### Info
-
-Convert class costs into probabilities for classification and backpropagation.
-
-#### Type
-
-Callable class.
-
-Inheritance: `SoftMax(Layer)`.
-
-#### Argument
-
-`None`.
-
-#### Output
-
-`SoftMax` mapping scores `(B, C)`, `C > 0`, to `probabilities` of the same shape.
-
-#### Edge Cases
-
-Uses negative scores: lower scores receive greater probability. Stores stable `log_probabilities`. Very small `probabilities` may underflow to zero.
-
-#### Standard Error
-
-Explicitly raises `ValueError`. Explicit checks cover `input shape`, `gradient shape`; unchecked inputs may produce native Python or NumPy errors.
-
-
 ### CNNTutorial.layers.FC
 
 #### Info
@@ -479,7 +450,7 @@ Explicitly raises `ValueError`. Explicit checks cover `b shape`; unchecked input
 
 #### Info
 
-Define a common callable interface for batch-mean losses, matching the stateful style of `Layer`.
+Define a common callable interface for scalar losses, matching the stateful style of `Layer`.
 
 #### Type
 
@@ -487,13 +458,13 @@ Callable base class.
 
 #### Argument
 
-`None` at construction. Subclasses implement `forward(predictions, labels)` and `backward()`.
+`None` at construction. Subclasses implement `forward(logits, labels)` and `backward()`.
 
 #### Output
 
-`loss(predictions, labels)` delegates to `forward` and returns a scalar float.
-`backward()` returns the gradient with respect to the most recent forward
-predictions, with matching shape and batch-mean scaling already included.
+`loss(logits, labels)` delegates to `forward` and returns a scalar float.
+`backward()` returns the gradient with respect to the first input of the most
+recent forward call, with matching shape and the loss reduction already applied.
 
 #### Edge Cases
 
@@ -508,7 +479,7 @@ Base `forward` and `backward` raise `NotImplementedError`. Built-in subclasses r
 
 #### Info
 
-Penalize low predicted probability for the correct image class.
+Compute batch-mean cross-entropy from class costs. Lower logits indicate more likely classes.
 
 #### Type
 
@@ -518,157 +489,72 @@ Callable class. Inheritance: `CrossEntropyLoss(LossFunction)`.
 
 Constructor: `CrossEntropyLoss()`.
 
-`forward(probabilities, labels)` / `loss(probabilities, labels)`:
+`forward(logits, labels)` / `loss(logits, labels)`:
 
-- `probabilities`: finite real matrix `(B, C)`, with positive `B`, `C`, values
-  in `[0, 1]` and rows summing to one (`rtol=1e-6`, `atol=1e-8`).
-- `labels`: integer class indices `(B,)`, each in `[0, C)`.
+- `logits`: NumPy array `(B, C)`, with positive `B` and `C`; finite real
+  values are expected, but only the array type and shape are checked.
+- `labels`: integer class indices `(B,)`, each in `[0, C)`; the loss currently
+  converts them with `np.asarray` without explicit shape or index checks.
 
 #### Output
 
-Mean negative log probability of the labeled classes as a float.
-`backward()` returns the gradient with respect to the cached probabilities:
-`-1/(B*p)` at the labeled classes and zero elsewhere. It excludes the
-derivative of a preceding `SoftMax`.
+Mean negative log probability of the labeled classes, computed using
+`softmax(-logits)` inside the loss. `backward()` returns the gradient with
+respect to logits: `(one_hot(labels) - softmax(-logits)) / B`.
 
 #### Edge Cases
 
-Selected probabilities are floored at `np.finfo(float).tiny` for both the logarithm and gradient denominator. All losses use the same training path through `SoftMax.backward`; there is no fused score-gradient path. If SoftMax probabilities underflow to zero, flooring keeps the loss and probability gradient finite but cannot recover the original score gradient. No `log_probabilities` argument is accepted.
+The computation shifts each row before exponentiation for numerical stability.
+The loss caches only the most recent forward state. The model's final layer
+should output raw class costs; a separate `SoftMax` layer is not used.
 
 #### Standard Error
 
-`TypeError`: Inputs are not real numeric arrays or labels are not integers.
-`ValueError`: Shapes, values, label indices, or probability distributions are invalid.
+`TypeError`: `logits` is not a NumPy array.
+`ValueError`: `logits` is not a non-empty two-dimensional array.
 `RuntimeError`: `backward()` is called before a successful forward.
+Invalid label values may produce native NumPy errors.
 
 
-### CNNTutorial.loss_function.HingeLoss
+### CNNTutorial.loss_function.MSE
 
 #### Info
 
-Encourage a score margin between the correct image class and its strongest competitor.
+Compute mean squared error for continuous predictions.
 
 #### Type
 
-Callable class. Inheritance: `HingeLoss(LossFunction)`.
+Callable class. Inheritance: `MSE(LossFunction)`.
 
 #### Argument
 
-Constructor: `HingeLoss(margin=1.0)`.
+Constructor: `MSE()`.
 
-- `margin`: finite non-negative required score gap, 1.0 by default.
-
-`forward(scores, labels)` / `loss(scores, labels)`:
-
-- `scores`: finite real scores of shape `(B, C)`, with `B > 0` and `C >= 2`.
-  Higher scores indicate a preferred class. Negate cost-style scores
-  if lower values indicate a preferred class. No softmax is applied.
-- `labels`: integer class indices of shape `(B,)`, each in `[0, C)`.
+`forward(logits, labels)` / `loss(logits, labels)` accepts numeric arrays or
+array-like values with the same non-empty shape. For this regression loss,
+`logits` means predictions and `labels` means continuous targets.
 
 #### Output
 
-Mean loss as a float. `backward()` returns the mean-loss subgradient with
-respect to the cached scores, using the instance's configured margin.
+Returns `mean((predictions - targets) ** 2)` as a Python float, averaging
+over every element. `backward()` returns
+`2 * (predictions - targets) / predictions.size` with the input shape.
 
 #### Edge Cases
 
-Higher scores are preferred, unlike `SoftMax` cost scores. Direct calls can use raw scores; `Train` passes the model's output probabilities. At zero hinge loss the `backward` subgradient is zero; tied competing classes use the first maximum. Requires at least two classes.
+Inputs are converted to floating-point arrays. Their shapes must match;
+NumPy broadcasting between different shapes is not used. The last forward
+call determines the cached gradient.
 
 #### Standard Error
 
-`TypeError`: Inputs have non-real dtypes, `labels` are not integers, or
-    `margin` is not a real scalar.
-`ValueError`: Shapes, values, label indices, or `margin` are invalid.
+`ValueError`: Inputs have different shapes or contain no elements.
 `RuntimeError`: `backward()` is called before a successful forward.
 
 
-### CNNTutorial.loss_function.BrierLoss
+## Module: CNNTutorial.filter_bank
 
-#### Info
-
-Measure squared error between predicted and target class probabilities.
-
-#### Type
-
-Callable class. Inheritance: `BrierLoss(LossFunction)`.
-
-#### Argument
-
-Constructor: `BrierLoss()`.
-
-`forward(probabilities, labels)` / `loss(probabilities, labels)`:
-
-- `probabilities`: finite real `probabilities` of shape `(B, C)`, with `B`, `C`
-  positive, values in `[0, 1]`, and rows summing to one (`rtol=1e-6`,
-  `atol=1e-8`). No softmax or sigmoid is applied. For binary positive
-  `probabilities` `p`, supply both classes as `(1-p, p)`.
-- `labels`: integer class indices of shape `(B,)` in `[0, C)`, or target
-  distributions of shape `(B, C)` obeying the same probability checks.
-
-#### Output
-
-Mean loss as a float, summing over classes rather than averaging them.
-`backward()` returns `2*(p-q)/B` from the cached forward inputs.
-
-#### Edge Cases
-
-Accepts class indices or soft `targets`. Sums over classes, then averages samples. Binary `probabilities` must include both classes. Probability row sums use `rtol=1e-6` and `atol=1e-8`.
-
-#### Standard Error
-
-`TypeError`: Inputs have non-real dtypes or class indices are not integers.
-`ValueError`: Arrays are empty, shapes do not match, values are non-finite,
-    indices are out of range, or probability distributions are invalid.
-`RuntimeError`: `backward()` is called before a successful forward.
-
-
-### CNNTutorial.loss_function.KLDivergence
-
-#### Info
-
-Measure disagreement between target and predicted class distributions for soft-target learning.
-
-#### Type
-
-Callable class. Inheritance: `KLDivergence(LossFunction)`.
-
-#### Argument
-
-Constructor: `KLDivergence()`.
-
-`forward(probabilities, targets)` / `loss(probabilities, targets)`:
-
-- `probabilities`: predicted finite real `probabilities` `p` of shape `(B, C)`,
-  with positive `B`, `C`, values in `[0, 1]`, and rows summing to one
-  (`rtol=1e-6`, `atol=1e-8`). No softmax or sigmoid is applied. Binary
-  predictions must include both class `probabilities` `(1-p, p)`.
-- `targets`: target distributions `q` with the same shape and probability
-  checks, or integer class indices of shape `(B,)` in `[0, C)`.
-
-#### Output
-
-Mean divergence as a float, using natural logarithms. Zero target
-entries contribute zero, including when `p` is also zero. If `q > 0`
-where `p = 0`, return positive infinity without clipping `probabilities`.
-`backward()` returns `-q/(B*p)` from the cached inputs where `q > 0` and
-zero elsewhere; it requires `p > 0` wherever `q > 0`.
-
-#### Edge Cases
-
-Computes `D_KL(target || prediction)` with natural logarithms. Zero target entries contribute zero. Returns positive infinity when a positive target has a zero prediction; `backward` rejects that case. Probability row sums use `rtol=1e-6` and `atol=1e-8`.
-
-#### Standard Error
-
-`TypeError`: Inputs have non-real dtypes or class indices are not integers.
-`ValueError`: Arrays are empty, shapes do not match, values are non-finite,
-    indices are out of range, or distributions are invalid. `backward`
-    also raises if `q > 0` where `p = 0`, since the gradient is not finite.
-`RuntimeError`: `backward()` is called before a successful forward.
-
-
-## Module: CNNTutorial.kernel_function
-
-### CNNTutorial.kernel_function.steering_equation
+### CNNTutorial.filter_bank.steering_equation
 
 #### Info
 
@@ -704,7 +590,7 @@ Omitted `g_y` is `np.rot90(g_x)`. Bases must be finite, linearly independent, an
 Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `theta`, `g_x shape`, `g_y shape`, `basis kernels`, `basis rank`, `g_x angular coefficients`, `g_y angular coefficients`, `basis center coefficients`; unchecked inputs may produce native Python or NumPy errors.
 
 
-### CNNTutorial.kernel_function.normalized_format
+### CNNTutorial.filter_bank.normalized_format
 
 #### Info
 
@@ -725,14 +611,12 @@ Rounding is suitable only when `kernel * gain` represents integers.
 
 #### Edge Cases
 
-Requires a `gain` attribute. Rounding only recovers meaningful integer coefficients when `kernel * gain` represents integers; there is no explicit validation.
+Requires a `Kernel` with a non-`None` gain. Rounding only recovers meaningful integer coefficients when `kernel * gain` represents integers.
 
 #### Standard Error
 
-No explicit argument-validation exception is raised by this API; unsupported inputs may produce native Python or NumPy errors.
+Raises `ValueError` if the kernel gain is missing; unsupported inputs may produce native Python or NumPy errors.
 
-
-## Module: CNNTutorial.filter_bank
 
 ### CNNTutorial.filter_bank.Kernel
 
@@ -914,7 +798,7 @@ Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `K`; unchecke
 
 #### Info
 
-A normalized matrix having random number as elements.
+A square matrix of signed normal coefficients with standard deviation `sqrt(2 / (C_in * K * K))`.
 
 #### Type
 
@@ -924,11 +808,11 @@ Inheritance: `RandKernel(Kernel)`.
 
 #### Argument
 
-not callable
+`K=3`, `C_in=1`, `seed=None`.
 
 #### Output
 
-`RandKernel` with shape `(K, K)` and coefficients summing to one.
+`RandKernel` with shape `(K, K)`.
 
 #### Edge Cases
 
@@ -1028,63 +912,54 @@ Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `K`; unchecke
 
 ## Module: CNNTutorial.training
 
-### CNNTutorial.training.Train
+### CNNTutorial.training.TrainClassification
 
 #### Info
 
-Optimize image-classification parameters and track per-epoch training and optional test metrics.
+Optimize image-classification parameters from a COCO dataset directory.
 
 #### Type
 
-Function.
+Class that trains during construction; the metric history is stored in `trainer.history`.
 
 #### Argument
 
-- `model`: classification model with `expand_layers` and `step` methods; its
-  final layer must be `SoftMax` and its output must be class `probabilities`
-- `images`: training image array with a non-empty sample dimension matching
-  `labels`; must support indexing by an array of sample indices
-- `labels`: one-dimensional integer array of training class indices in
-  `[0, num_classes)`
+- `model`: `Network` outputting raw class logits `(B, C)`; smaller values indicate more likely classes
+- `dataset_dir`: path to a COCO dataset with `train/`, `test/`, and matching annotation JSON files
+- `dataloader`: loader class used to create train and validation batches; `COCODataLoader` by default
 - `num_epochs`: number of training epochs, 5 by default; must be positive
 - `learning_rate`: positive gradient descent step size, 0.5 by default
 - `weight_decay`: non-negative L2 weight decay coefficient, 0.001 by default
 - `loss_function`: `LossFunction` instance, `None` by default to create a fresh
-  `CrossEntropyLoss`. Calling it with `(probabilities, labels)` computes mean
+  `CrossEntropyLoss`. Calling it with `(logits, labels)` computes mean
   loss and caches forward state. `backward()` returns the mean loss gradient
-  with respect to the cached probabilities, with the same shape. Used for
-  both training and test loss. Custom losses subclass `LossFunction` and
-  implement `forward(predictions, labels)` and `backward()`.
-- `batch_size`: positive integer number of samples per batch; when `None`,
-  the whole training dataset is used, `None` by default
+  with respect to the cached logits, with the same shape. Used for
+  both training and validation loss. Custom losses subclass `LossFunction` and
+  implement `forward(logits, labels)` and `backward()`.
+- `validation_fraction`: fraction of the original train set reserved for validation, 0.2 by default
+- `batch_size`: positive integer number of samples per batch, 32 by default
 - `shuffle`: whether to shuffle training samples each epoch, `True` by default
-- `seed`: seed for the random generator used to shuffle training samples,
-  `None` by default
+- `seed`: seed for the train/validation split and training order, `None` by default; the split uses 50 when omitted
+- `label_field`: annotation field used as the class label, `category_id` by default
 - `freeze`: layer or iterable of layers to freeze for this call, e.g.
   `[model[0][1], model[2]]`; nested networks are frozen recursively.
   Gradients still propagate, but weights and biases are not updated
   or decayed. `None` freezes no layers.
-- `test_images`: optional test image array with a non-empty sample dimension
-  matching `test_labels`; must be provided together with `test_labels`
-- `test_labels`: optional one-dimensional integer array of test class indices
-  in `[0, num_classes)`; must be provided together with `test_images`
+- `out_dir`: optional directory for `model_weights.npz`; `None` skips saving
 
 #### Output
 
-Dictionary containing per-epoch lists under `loss` and `accuracy`, with
-`test_loss` and `test_accuracy` included when test data is provided.
-Training metrics use predictions before each batch update and are
-weighted by sample count. Test metrics are measured after each epoch
-without parameter updates. Loss excludes the L2 penalty, and all
-accuracies are fractions in `[0, 1]`. The model is trained in place.
+`trainer.history` contains per-epoch `loss`, `accuracy`, `validation_loss`, and
+`validation_accuracy` lists. Losses are weighted by sample count; accuracies
+are fractions in `[0, 1]`. The model is trained in place.
 
 #### Edge Cases
 
-Mutates model parameters and prints epoch progress. `batch_size=None` uses the entire training set. Training metrics use predictions before each batch update; test metrics use the model after the epoch. Loss excludes weight decay. freeze uses object identity and recursively expands nested networks; objects outside the model have no effect; frozen layers still transmit gradients. Every loss follows the same forward/backward path, including `SoftMax.backward()`. Loss state is overwritten by evaluation forwards; each training batch performs a fresh forward before backward.
+Mutates model parameters and prints epoch progress. Training uses the train subset, and validation runs after each epoch. Loss excludes weight decay. Freeze uses object identity and recursively expands nested networks; frozen layers still transmit gradients. CrossEntropyLoss computes `softmax(-logits)` and its score gradient internally.
 
 #### Standard Error
 
-Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `loss_function`, `images/labels lengths`, `labels shape/dtype`, `num_epochs`, `learning_rate`, `weight_decay`, `test_images/test_labels`, `batch_size`, `model final layer`, `test_images/test_labels lengths`, `test_labels shape/dtype`, `label index`, `loss gradient shape`, `test label index`; unchecked inputs may produce native Python or NumPy errors.
+Explicitly raises `TypeError`, `ValueError` for invalid model, loader, and loss types and for nonpositive epoch counts or learning rates and negative weight decay. `COCODataLoader` checks split, validation fraction, batch size, and label field; unchecked inputs may produce native Python or NumPy errors.
 
 
 #### test_model_accuracy

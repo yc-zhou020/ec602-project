@@ -1,4 +1,4 @@
-"""Filter definitions for CNN layers."""
+"""Kernel functions and filter definitions for CNN layers."""
 
 from math import factorial
 from numbers import Real
@@ -6,7 +6,6 @@ from numbers import Real
 import numpy as np
 
 from .error_message_template import format_type_error, format_value_error
-from .kernel_function import normalized_format
 
 
 class Kernel(np.ndarray):
@@ -26,7 +25,11 @@ class Kernel(np.ndarray):
         Kernel with shape (K, K).
     """
 
-    def __new__(cls, values, *, gain, K):
+    def __new__(cls,
+                values: list | tuple | np.ndarray,
+                *,
+                gain: float | int,
+                K: int)->Kernel:
         values = np.asarray(values, dtype=float)
         if values.ndim != 2:
             raise ValueError(format_value_error(
@@ -45,7 +48,7 @@ class Kernel(np.ndarray):
         kernel.K = K
         return kernel
 
-    def __array_finalize__(self, source):
+    def __array_finalize__(self, source: np.ndarray | None)->None:
         """Preserve kernel metadata in NumPy-created views and results."""
         if source is None:
             return
@@ -53,12 +56,125 @@ class Kernel(np.ndarray):
         self.K = getattr(source, "K", None)
         self.direction = getattr(source, "direction", None)
 
-    def __str__(self):
+    def __str__(self)->str:
         gain, coefficient = normalized_format(self)
         return f"1/{gain:g} * \n {coefficient}"
 
-    def __repr__(self):
+    def __repr__(self)->str:
         return str(self)
+
+
+def steering_equation(
+    g_x: Kernel,
+    g_y: Kernel | None = None,
+    theta: float = 0.0,
+    )->np.ndarray:
+    """Combine first-derivative bases along a specified direction.
+
+    Use the directional derivative identity D_theta = cos(theta)*D_x +
+    sin(theta)*D_y to synthesize an oriented filter from two fixed bases.
+    In CV, this measures edge responses at arbitrary angles without storing
+    a separate kernel for every orientation. By linearity, filtering with
+    the combined kernel is equivalent to combining the two basis responses.
+
+    Args:
+        g_x: non-empty square two-dimensional basis kernel
+        g_y: optional basis kernel of the same shape; when omitted, generated
+            by rotating g_x counterclockwise by pi/2 using np.rot90
+        theta: finite real direction angle in radians, 0 by default
+
+    Returns:
+        NumPy array cos(theta) * g_x + sin(theta) * g_y, with the input shape.
+        Bases must be linearly independent and fit first-order angular
+        structure on each radius: g_x = a*x + b*y, g_y = a*y - b*x.
+        Coordinates use x rightward and y upward; positive angles are
+        counterclockwise. Checks use rtol=1e-5 and atol=1e-8.
+        Passing validates sampled angular structure, not arbitrary-angle
+        agreement with an array interpolation method.
+    """
+    if isinstance(theta, bool) or not isinstance(theta, Real):
+        raise TypeError(format_type_error("theta", theta, "a real number in radians"))
+    if not np.isfinite(theta):
+        raise ValueError(format_value_error("theta", theta, "a finite angle in radians"))
+
+    g_x_array = np.asarray(g_x, dtype=float)
+    if g_x_array.ndim != 2 or g_x_array.shape[0] < 1 or g_x_array.shape[0] != g_x_array.shape[1]:
+        raise ValueError(format_value_error(
+            "g_x shape", g_x_array.shape, "a non-empty square two-dimensional shape"
+        ))
+    g_y_array = np.rot90(g_x_array) if g_y is None else np.asarray(g_y, dtype=float)
+    if g_x_array.shape != g_y_array.shape:
+        raise ValueError(format_value_error(
+            "g_y shape", g_y_array.shape, str(g_x_array.shape),
+            reason="the two derivative bases must have the same shape",
+        ))
+
+    if not np.isfinite(g_x_array).all() or not np.isfinite(g_y_array).all():
+        raise ValueError(format_value_error(
+            "basis kernels", (g_x_array, g_y_array), "finite coefficients"
+        ))
+
+    size = g_x_array.shape[0]
+    coordinates = np.arange(size, dtype=float) - (size - 1) / 2
+    x, y = np.meshgrid(coordinates, -coordinates)
+    # Integer doubled coordinates give exact radius groups for odd/even sizes.
+    doubled = 2 * np.arange(size, dtype=np.int64) - (size - 1)
+    x2, y2 = np.meshgrid(doubled, -doubled)
+    radius_squared = x2 ** 2 + y2 ** 2
+    for radius in np.unique(radius_squared):
+        mask = radius_squared == radius
+        if radius == 0:
+            if (
+                not np.allclose(g_x_array[mask], 0, rtol=1e-5, atol=1e-8)
+                or not np.allclose(g_y_array[mask], 0, rtol=1e-5, atol=1e-8)
+            ):
+                raise ValueError(format_value_error(
+                    "basis center coefficients", (g_x_array[mask], g_y_array[mask]), "zero",
+                    reason="the center is fixed under rotation",
+                ))
+            continue
+
+        design = np.column_stack([x[mask], y[mask]])
+        a, b = np.linalg.lstsq(design, g_x_array[mask], rcond=None)[0]
+        fitted_x = a * x[mask] + b * y[mask]
+        fitted_y = a * y[mask] - b * x[mask]
+        if not np.allclose(g_x_array[mask], fitted_x, rtol=1e-5, atol=1e-8):
+            raise ValueError(format_value_error(
+                "g_x angular coefficients", g_x_array[mask], "a*x + b*y on each radius",
+                reason=f"first-order angular fit failed at squared radius {radius / 4}",
+            ))
+        if not np.allclose(g_y_array[mask], fitted_y, rtol=1e-5, atol=1e-8):
+            raise ValueError(format_value_error(
+                "g_y angular coefficients", g_y_array[mask], "a*y - b*x on each radius",
+                reason=f"the 90-degree basis is inconsistent at squared radius {radius / 4}",
+            ))
+
+    basis = np.column_stack([g_x_array.ravel(), g_y_array.ravel()])
+    rank = np.linalg.matrix_rank(basis)
+    if rank != 2:
+        raise ValueError(format_value_error(
+            "basis rank", rank, "2",
+            reason="the two basis kernels must be linearly independent",
+        ))
+
+    return np.cos(theta) * g_x_array + np.sin(theta) * g_y_array
+
+
+def normalized_format(kernel: Kernel)->tuple[float | int, np.ndarray]:
+    """Recover stored gain and rounded integer coefficients for display.
+
+    Args:
+        kernel: array-like Kernel object with a gain attribute
+
+    Returns:
+        Tuple (gain, coefficient), where coefficient is an integer array.
+        Rounding is suitable only when kernel * gain represents integers.
+    """
+    gain = kernel.gain
+    if gain is None:
+        raise ValueError("kernel gain is missing")
+    coefficient = np.rint(np.asarray(kernel) * gain).astype(int)
+    return gain, coefficient
 
 
 class Filter(np.ndarray):
@@ -80,8 +196,9 @@ class Filter(np.ndarray):
     def __new__(
         cls,
         C_in: int,
-        kernels: list,
-    ):
+        kernels: list[Kernel] | list[np.ndarray]
+        )->Filter:
+
         if not isinstance(kernels, list):
             raise TypeError(format_type_error(
                 "kernels", type(kernels).__name__, "a list"
@@ -140,8 +257,9 @@ class FilterBank(np.ndarray):
     def __new__(
         cls,
         C_out: int,
-        filters: list,
-    ):
+        filters: list[Filter] | list[np.ndarray],
+        )->FilterBank:
+
         if not isinstance(filters, list):
             raise TypeError(format_type_error(
                 "filters", type(filters).__name__, "a list"
@@ -199,7 +317,7 @@ class Binomial(Kernel):
         Binomial kernel with shape (K, K) and coefficients summing to one.
     """
 
-    def __new__(cls, K: int | None = 3):
+    def __new__(cls, K: int | None = 3)->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K <= 0:
@@ -227,7 +345,7 @@ class Box(Kernel):
         Box kernel with shape (K, K) and equal coefficients summing to one.
     """
 
-    def __new__(cls, K: int | None = 3):
+    def __new__(cls, K: int | None = 3)->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K <= 0:
@@ -238,34 +356,31 @@ class Box(Kernel):
 
 
 class RandKernel(Kernel):
-    """Create a normalized square kernel with random coefficients.
+    """Create a square kernel with He-normal random coefficients.
 
-    Draw non-negative spatial weights and normalize their sum to one, giving
-    a random weighted neighborhood average. This offers a reproducible
-    baseline for comparing hand-designed filters or exploring how different
-    local weights affect image responses; it does not encode a chosen edge
-    orientation or texture frequency.
+    Draw signed coefficients from a normal distribution with standard
+    deviation sqrt(2 / (C_in * K * K)) for a ReLU convolution.
 
     Args:
         K: positive integer kernel size, 3 by default
+        C_in: number of input channels contributing to one output channel
         seed: optional seed for reproducible random values
 
     Returns:
-        RandKernel with shape (K, K) and coefficients summing to one.
+        RandKernel with shape (K, K).
     """
 
-    def __new__(cls, K: int = 3, *, seed: int | None = None):
+    def __new__(cls, K: int = 3, *, C_in: int = 1, seed: int | None = None)->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K <= 0:
             raise ValueError(format_value_error("K", K, "a positive integer"))
 
         rng = np.random.default_rng(seed)
-        values = rng.random((K, K))
-        gain = values.sum()
-        return super().__new__(cls, values / gain, gain=gain, K=K)
+        values = rng.normal(0.0, np.sqrt(2 / (C_in * K * K)), size=(K, K))
+        return super().__new__(cls, values, gain=1, K=K)
 
-    def __str__(self):
+    def __str__(self)->str:
         return np.array2string(np.asarray(self))
 
 
@@ -299,7 +414,7 @@ class Gabor(Kernel):
         wavelength: float = 4.0,
         gamma: float = 1.0,
         phase: float = 0.0,
-    ):
+        )->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K < 1 or K % 2 == 0:
@@ -351,7 +466,7 @@ class Gabor(Kernel):
 
         return super().__new__(cls, values, gain=1, K=K)
 
-    def __str__(self):
+    def __str__(self)->str:
         return np.array2string(np.asarray(self))
 
 
@@ -371,11 +486,11 @@ class SobelFeldman(Kernel):
         SobelFeldman kernel with shape (K, K).
     """
 
-    def __str__(self):
+    def __str__(self)->str:
         _, coefficient = normalized_format(self)
         return str(coefficient)
 
-    def __new__(cls, K: int = 3, *, direction: str = "x"):
+    def __new__(cls, K: int = 3, *, direction: str = "x")->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K < 2:
@@ -422,7 +537,7 @@ class Laplacian(Kernel):
         Laplacian kernel with shape (K, K) and accuracy order K - 1.
     """
 
-    def __new__(cls, K: int = 3):
+    def __new__(cls, K: int = 3)->Kernel:
         if isinstance(K, bool) or not isinstance(K, int):
             raise TypeError(format_type_error("K", K, "an integer"))
         if K < 3 or K % 2 == 0:
@@ -451,5 +566,5 @@ class Laplacian(Kernel):
 
         return super().__new__(cls, values, gain=1, K=K)
 
-    def __str__(self):
+    def __str__(self)->str:
         return np.array2string(np.asarray(self))

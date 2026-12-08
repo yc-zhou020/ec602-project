@@ -1,14 +1,15 @@
 from .layers import (
-    Layer, Network, Conv, BatchNorm2D, DownSample, UpSample,
-    ReLu, LeakyReLu, GELu, Tanh, MaxPool, MeanPool, GlobalAveragePool, FC, SoftMax,
+    Layer, Network, Conv, BatchNorm, DownSample, UpSample,
+    ReLu, LeakyReLu, GELu, Tanh, MaxPool, MeanPool, GlobalAveragePool, FC,
 )
 from .loss_function import (
-    LossFunction, CrossEntropyLoss, HingeLoss, BrierLoss, KLDivergence,
+    LossFunction, CrossEntropyLoss, MSE,
 )
-from .kernel_function import normalized_format, steering_equation
-from .training import Train
+from .training import TrainClassification
 from .filter_bank import (
     Kernel, Filter, FilterBank, Binomial, Box, RandKernel, Gabor,
+    normalized_format, steering_equation,
     SobelFeldman, Laplacian,
 )
-from .observe import ShowFeatureMap
+from .dataset_generator import ColorShapeDataset, LineDataset
+from .data_loader import COCODataLoader

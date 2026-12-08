@@ -6,8 +6,10 @@ def format_value_error(
     value: object,
     expected: str,
     reason: str | None = None,
-) -> str:
-    """Format a message describing an invalid argument value.
+)->str:
+    """Formated ValueError message
+
+    Describing why the ValueError occurs. Standardize structure of error message.
 
     Args:
         name: Name of the invalid argument.
@@ -16,7 +18,7 @@ def format_value_error(
         reason: Optional explanation of why the value is invalid.
 
     Returns:
-        A consistently formatted message suitable for ``ValueError``.
+        A string of error message.
     """
     message = (
         f"Invalid value for {name!r}: "
@@ -32,8 +34,10 @@ def format_type_error(
     value: object,
     expected: str,
     reason: str | None = None,
-) -> str:
-    """Format a message describing an invalid argument or argument type.
+)->str:
+    """Formated TypeError message
+
+    Describing why the TypeError occurs. Standardize structure of error message.
 
     Args:
         name: Name of the invalid argument.

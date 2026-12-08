@@ -1,197 +1,130 @@
-"""Full-batch or mini-batch gradient descent for classification networks."""
+"""Mini-batch training for NumPy classification networks."""
+
+from pathlib import Path
 
 import numpy as np
 
+from .data_loader import COCODataLoader
 from .error_message_template import format_type_error, format_value_error
+from .layers import Layer, Network
 from .loss_function import CrossEntropyLoss, LossFunction
-from .layers import Layer, SoftMax
 
 
-def Train(
-    model, images, labels, *,
-    num_epochs = 5, learning_rate = 0.5,
-    weight_decay = 0.001,
-    loss_function = None,
-    batch_size = None, shuffle = True, seed = None,
-    freeze = None,
-    test_images = None,
-    test_labels = None,
-):
-    """Train in place with gradient descent and return epoch loss/accuracy.
+class TrainClassification:
+    """Train a model which is designed for classification."""
 
-    Learn image-classification parameters by minimizing the selected mean
-    loss over labeled examples. Backpropagation applies the chain rule to
-    compute parameter gradients, and gradient descent moves parameters in
-    the opposite direction with learning_rate controlling the step size.
-    L2 weight decay additionally pulls trainable weights toward zero to
-    discourage large coefficients. Frozen layers still transmit gradients,
-    allowing later layers to adapt to fixed visual features.
+    def __init__(
+        self,
+        model: Network,
+        dataset_dir: str | Path,
+        *,
+        dataloader: type = COCODataLoader,
+        num_epochs: int = 5,
+        learning_rate: float = 0.5,
+        weight_decay: float = 0.001,
+        loss_function: LossFunction | None = None,
+        validation_fraction: float = 0.2,
+        batch_size: int = 32,
+        shuffle: bool = True,
+        seed: int | None = None,
+        label_field: str = "category_id",
+        freeze: Layer | list[Layer] | tuple[Layer, ...] | None = None,
+        out_dir: str | Path | None = None,
+    )->None:
+        if not isinstance(model, Network):
+            raise TypeError(format_type_error("model", model, "a Network"))
+        if not isinstance(dataloader, type):
+            raise TypeError(format_type_error("dataloader", dataloader, "a loader class"))
+        selected_loss = CrossEntropyLoss() if loss_function is None else loss_function
+        if not isinstance(selected_loss, LossFunction):
+            raise TypeError(format_type_error("loss_function", selected_loss, "a LossFunction instance"))
+        if isinstance(num_epochs, bool) or num_epochs < 1:
+            raise ValueError(format_value_error("num_epochs", num_epochs, "a positive integer"))
+        if learning_rate <= 0:
+            raise ValueError(format_value_error("learning_rate", learning_rate, "a positive number"))
+        if weight_decay < 0:
+            raise ValueError(format_value_error("weight_decay", weight_decay, "a non-negative number"))
 
-    Args:
-        model: classification model with expand_layers and step methods; its
-            final layer must be SoftMax and its output must be class probabilities
-        images: training image array with a non-empty sample dimension matching
-            labels; must support indexing by an array of sample indices
-        labels: one-dimensional integer array of training class indices in
-            [0, num_classes)
-        num_epochs: number of training epochs, 5 by default; must be positive
-        learning_rate: positive gradient descent step size, 0.5 by default
-        weight_decay: non-negative L2 weight decay coefficient, 0.001 by default
-        loss_function: LossFunction instance. None creates a fresh
-            CrossEntropyLoss. Calling it with (probabilities, labels) returns
-            the mean loss and caches forward state; backward() returns the
-            gradient with respect to probabilities, with the same shape.
-            Used for both training and test loss. Custom losses subclass
-            LossFunction and implement forward and backward.
-        batch_size: positive integer number of samples per batch; when None,
-            the whole training dataset is used, None by default
-        shuffle: whether to shuffle training samples each epoch, True by default
-        seed: seed for the random generator used to shuffle training samples,
-            None by default
-        freeze: layer or iterable of layers to freeze for this call, e.g.
-            [model[0][1], model[2]]; nested networks are frozen recursively.
-            Gradients still propagate, but weights and biases are not updated
-            or decayed. None freezes no layers.
-        test_images: optional test image array with a non-empty sample dimension
-            matching test_labels; must be provided together with test_labels
-        test_labels: optional one-dimensional integer array of test class indices
-            in [0, num_classes); must be provided together with test_images
+        self.model = model
+        self.dataset_dir = dataset_dir
+        self.dataloader = dataloader
+        self.num_epochs = num_epochs
+        self.learning_rate = learning_rate
+        self.weight_decay = weight_decay
+        self.loss_function = selected_loss
+        self.validation_fraction = validation_fraction
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.seed = seed
+        self.label_field = label_field
+        self.freeze = freeze
+        self.out_dir = out_dir
 
-    Returns:
-        Dictionary containing per-epoch lists under loss and accuracy, with
-        test_loss and test_accuracy included when test data is provided.
-        Training metrics use predictions before each batch update and are
-        weighted by sample count. Test metrics are measured after each epoch
-        without parameter updates. Loss excludes the L2 penalty, and all
-        accuracies are fractions in [0, 1]. The model is trained in place.
-    """
-    if loss_function is None:
-        loss_function = CrossEntropyLoss()
-    if not isinstance(loss_function, LossFunction):
-        raise TypeError(format_type_error(
-            "loss_function", loss_function,
-            "a LossFunction instance",
-        ))
-    if len(labels) == 0 or len(images) != len(labels):
-        raise ValueError(format_value_error(
-            "images/labels lengths",
-            (len(images), len(labels)),
-            "equal non-zero lengths",
-        ))
-    if labels.ndim != 1 or not np.issubdtype(labels.dtype, np.integer):
-        raise ValueError(format_value_error(
-            "labels shape/dtype",
-            (labels.shape, labels.dtype),
-            "a one-dimensional integer array",
-        ))
-    if num_epochs < 1:
-        raise ValueError(format_value_error("num_epochs", num_epochs, "a positive integer"))
-    if learning_rate <= 0:
-        raise ValueError(format_value_error("learning_rate", learning_rate, "a positive number"))
-    if weight_decay < 0:
-        raise ValueError(format_value_error("weight_decay", weight_decay, "a non-negative number"))
-    if (test_images is None) != (test_labels is None):
-        raise ValueError(format_value_error(
-            "test_images/test_labels",
-            (test_images is not None, test_labels is not None),
-            "both values provided or both values omitted",
-        ))
-    if test_labels is not None:
-        if len(test_labels) == 0 or len(test_images) != len(test_labels):
-            raise ValueError(format_value_error(
-                "test_images/test_labels lengths",
-                (len(test_images), len(test_labels)),
-                "equal non-zero lengths",
-            ))
-        if test_labels.ndim != 1 or not np.issubdtype(test_labels.dtype, np.integer):
-            raise ValueError(format_value_error(
-                "test_labels shape/dtype",
-                (test_labels.shape, test_labels.dtype),
-                "a one-dimensional integer array",
-            ))
+        train_loader = self.dataloader(
+            self.dataset_dir, "train", validation_fraction=self.validation_fraction,
+            batch_size=self.batch_size, shuffle=self.shuffle, seed=self.seed,
+            label_field=self.label_field, encode_labels=True,
+        )
+        validation_loader = self.dataloader(
+            self.dataset_dir, "validation", validation_fraction=self.validation_fraction,
+            batch_size=self.batch_size, shuffle=False, seed=self.seed,
+            label_field=self.label_field, encode_labels=True,
+        )
+        layers = list(self.model.expand_layers())
+        frozen_layers: set[int] = set()
+        if self.freeze is not None:
+            selected = (self.freeze,) if isinstance(self.freeze, Layer) else self.freeze
+            for layer in selected:
+                children = layer.expand_layers() if isinstance(layer, Network) else (layer,)
+                frozen_layers.update(id(child) for child in children)
 
-    if batch_size is None:
-        batch_size = len(labels)
-    if not isinstance(batch_size, int) or batch_size < 1:
-        raise ValueError(format_value_error("batch_size", batch_size, "a positive integer"))
-    rng = np.random.default_rng(seed)
+        history: dict[str, list[float]] = {
+            "loss": [], "accuracy": [], "validation_loss": [], "validation_accuracy": [],
+        }
+        for epoch in range(1, self.num_epochs + 1):
+            for split, loader in (("train", train_loader), ("validation", validation_loader)):
+                if split == "train":
+                    self.model.train()
+                else:
+                    self.model.eval()
+                total_loss = 0.0
+                correct = 0
+                count = 0
+                for inputs, targets in loader:
+                    outputs = self.model(inputs)
+                    loss = self.loss_function(outputs, targets)
+                    batch_count = len(targets)
+                    total_loss += loss * batch_count
+                    correct += int(np.count_nonzero(np.argmin(outputs, axis=1) == targets))
+                    count += batch_count
+                    if split == "train":
+                        grad = np.asarray(self.loss_function.backward())
+                        for layer in reversed(layers):
+                            grad = layer.backward(grad)
+                        for layer in layers:
+                            if id(layer) not in frozen_layers:
+                                layer.step(
+                                    learning_rate=self.learning_rate,
+                                    weight_decay=self.weight_decay,
+                                )
+                prefix = "" if split == "train" else f"{split}_"
+                history.setdefault(f"{prefix}loss", []).append(total_loss / count)
+                history.setdefault(f"{prefix}accuracy", []).append(correct / count)
+            print(
+                f"Epoch {epoch}/{self.num_epochs} | Training loss: {history['loss'][-1]:.6f}"
+                f" | Validation loss: {history['validation_loss'][-1]:.6f}"
+                f" | Validation accuracy: {history['validation_accuracy'][-1]:.2%}"
+            )
 
-    layers = list(model.expand_layers())
-    if not layers or not isinstance(layers[-1], SoftMax):
-        final_layer = type(layers[-1]).__name__ if layers else None
-        raise ValueError(format_value_error(
-            "model final layer", final_layer, "SoftMax"
-        ))
-    frozen_layers = set()
-    if freeze is not None:
-        if isinstance(freeze, Layer):
-            freeze = (freeze,)
-        for layer in freeze:
-            children = layer.expand_layers() if hasattr(layer, "expand_layers") else (layer,)
-            frozen_layers.update(id(child) for child in children)
-
-    history = {"loss": [], "accuracy": []}
-    if test_labels is not None:
-        history["test_loss"] = []
-        history["test_accuracy"] = []
-    for epoch in range(1, num_epochs + 1):
-        indices = np.arange(len(labels))
-        if shuffle:
-            indices = rng.permutation(len(labels))
-        total_loss = 0.0
-        correct = 0
-        for start in range(0, len(labels), batch_size):
-            batch_indices = indices[start:start + batch_size]
-            batch_images = images[batch_indices]
-            batch_labels = labels[batch_indices]
-            count = len(batch_labels)
-            probabilities = model(batch_images)
-            num_classes = probabilities.shape[1]
-            for n in range(count):
-                if batch_labels[n] < 0 or batch_labels[n] >= num_classes:
-                    raise ValueError(format_value_error(
-                        "label index", batch_labels[n], f"an integer in [0, {num_classes})"
-                    ))
-                if np.argmax(probabilities[n]) == batch_labels[n]:
-                    correct += 1
-            loss = loss_function(probabilities, batch_labels)
-            total_loss += loss * count
-            grad = np.asarray(loss_function.backward())
-            if grad.shape != probabilities.shape:
-                raise ValueError(format_value_error(
-                    "loss gradient shape", grad.shape, str(probabilities.shape)
-                ))
-            for layer in reversed(layers):
-                grad = layer.backward(grad)
-            for layer in layers:
-                if id(layer) not in frozen_layers:
-                    layer.step(learning_rate=learning_rate, weight_decay=weight_decay)
-        epoch_loss = total_loss / len(labels)
-        history["loss"].append(epoch_loss)
-        history["accuracy"].append(correct / len(labels))
-        if test_labels is not None:
-            test_total_loss = 0.0
-            test_correct = 0
-            for start in range(0, len(test_labels), batch_size):
-                batch_images = test_images[start:start + batch_size]
-                batch_labels = test_labels[start:start + batch_size]
-                probabilities = model(batch_images)
-                for n in range(len(batch_labels)):
-                    if batch_labels[n] < 0 or batch_labels[n] >= probabilities.shape[1]:
-                        raise ValueError(format_value_error(
-                            "test label index",
-                            batch_labels[n],
-                            f"an integer in [0, {probabilities.shape[1]})",
-                        ))
-                    if np.argmax(probabilities[n]) == batch_labels[n]:
-                        test_correct += 1
-                test_total_loss += loss_function(
-                    probabilities, batch_labels,
-                ) * len(batch_labels)
-            history["test_loss"].append(test_total_loss / len(test_labels))
-            history["test_accuracy"].append(test_correct / len(test_labels))
-        message = f"Epoch {epoch}/{num_epochs} | Training loss: {epoch_loss:.4f}"
-        if test_labels is not None:
-            message += f" | Test accuracy: {history['test_accuracy'][-1]:.2%}"
-        print(message)
-    return history
+        self.model.train()
+        if self.out_dir is not None:
+            output_dir = Path(self.out_dir)
+            output_dir.mkdir(parents=True, exist_ok=True)
+            weights = {}
+            for index, layer in enumerate(layers):
+                for name in ("w", "b", "gamma", "beta", "running_mean", "running_var"):
+                    value = getattr(layer, name, None)
+                    if isinstance(value, np.ndarray):
+                        weights[f"layer_{index}_{name}"] = value
+            np.savez_compressed(output_dir / "model_weights.npz", **weights)
+        self.history = history
