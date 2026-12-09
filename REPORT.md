@@ -23,7 +23,7 @@ Importance and difficulty of data preperation is often underestimated by someone
 | Feature | Module | API |
 |---|---|---|
 | Colored Shape Dataset Generator | `dataset_generator.py` | `ColorShapeDataset` |
-| Line Dataset Generator | `dataset_generator.py` | `LineDataset` |
+| Line Dataset Generator | `dataset_generator.py` | `LineDataset`[1] |
 | COCO Dataloader | `data_loader.py` | `COCODataLoader` |
 
 *Table 1.* Implemented features in the data preparation stage
@@ -126,3 +126,12 @@ There are many different formats of dataset encountered by a EC500 students; for
 5. Compare the numerical results of convolution before and after optimization using different kernel, stride, and padding combinations.
 6. Measure the speed of the convolution layer after window unfolding, and record the additional memory overhead of caching the unfolded windows.
 7. Compare the runtime of `np.clip` versus `np.maximum` for implementing ReLU in the project environment.
+
+## Link to Video Presentation
+```
+https://drive.google.com/file/d/1QOsEDpQzsPPdLvdtFmWJ8sJpr2s10bzv/view?usp=sharing
+```
+
+## Reference
+
+1. Torralba, Antonio, Phillip Isola, and William T. Freeman. *Foundations of computer vision.* MIT Press, 2024.
