@@ -17,29 +17,30 @@ def generate_dataset(dataset_type: str)->None:
     """Create the selected dataset beside this script."""
     # A worked example from "Foundation of Computer Vision" (EC500 textbook), Chapter 24.5.1
     if dataset_type == "line":
-        dataset_dir = cnnt.LineDataset(DATASET_DIR, seed=50)
+        # job 1: build line dataset start
+        dataset_dir = None
+
     else:
     # An example from EC500 homwork 5
-        dataset_dir = cnnt.ColorShapeDataset(
-            COLOR_SHAPE_DIR, n_samples=2000, n_test_samples=100, seed=50,
-        )
+        dataset_dir = None
+        # job 1 ends
     print(f"Dataset: {dataset_dir}")
 
 
 def build_model_line()->cnnt.Network:
 
-    # job 1: build a model which classify vertical and horizontal lines in Line Dataset
+    # job 2: build a model which classify vertical and horizontal lines in Line Dataset
     model = None
-    # job 1 ends
+    # job 2 ends
 
     return model
 
 
 def build_model_color_shape()->cnnt.Network:
 
-    # job 1: build a model which classify 3 different shapes in ColorShape dataset
+    # job 2: build a model which classify 3 different shapes in ColorShape dataset
     model = None
-    # job 1 ends
+    # job 2 ends
     return 
 
 def train_model(dataset_type: str, num_epoch: int)->None:
@@ -47,9 +48,9 @@ def train_model(dataset_type: str, num_epoch: int)->None:
     dataset_dir = DATASET_DIR if dataset_type == "line" else COLOR_SHAPE_DIR
     weights_dir = OUTPUT_DIR / f"{dataset_type}_cnn"
     model = build_model_line() if dataset_type == "line" else build_model_color_shape()
-    # job 2: train the model. starts
+    # job 3: train the model. starts
 
-    # job 2 ends
+    # job 3 ends
     print(f"Weights: {weights_dir / 'model_weights.npz'}")
 
 
