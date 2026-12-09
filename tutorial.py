@@ -29,7 +29,7 @@ def build_model_line()->cnnt.Network:
     kernel1 = cnnt.SobelFeldman(3, direction="x")
     kernel2 = cnnt.SobelFeldman(3, direction="y")
     kernel3 = cnnt.Binomial(3)
-    filter1 = cnnt.Filter(C_in=3, kernels=[kernel1, kernel1, kernel1])
+    filter1 = cnnt.Filter(C_in=3, kernels=[kernel1]*3)
     filter2 = cnnt.Filter(C_in=3, kernels=[kernel2, kernel2, kernel2])
     filter3 = cnnt.Filter(C_in=3, kernels=[kernel3 for _ in range(3)])
     filter_bank = cnnt.FilterBank(C_out=3, filters=[filter1, filter2, filter3])

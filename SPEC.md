@@ -136,6 +136,46 @@ Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `stride`, `pa
 #### test_conv_C_in_matches_filter_bank_channels
 
 
+### CNNTutorial.layers.BatchNorm
+
+#### Info
+
+Standardize each channel activation with respect to its batch mean and variance.
+
+#### Type
+
+Callable class.
+
+Inheritance: `BatchNorm(Layer)`.
+
+#### Argument
+
+- `gamma`: scalar used to initialize the learnable `(1, C_in, 1, 1)` scale parameter, 1 by default
+- `beta`: scalar used to initialize the learnable `(1, C_in, 1, 1)` shift parameter, 0 by default
+- `train`: initial training mode, `True` by default; `None` selects the default training mode
+
+#### Output
+
+`BatchNorm` standardizing four-dimensional image batches `(N, C, H, W)` with
+`X_out = gamma * (X_in - mean) / sqrt(var + eps) + beta`, preserving the input
+shape. The mean and variance are computed per channel over axes `(0, 2, 3)`.
+
+#### Edge Cases
+
+The scalar `gamma` and `beta` are broadcast to `(1, C_in, 1, 1)` learnable
+parameters on the first forward call, which also initializes the running mean
+to zeros and the running variance to ones. In training mode the batch mean and
+variance are used and the running statistics are updated with fixed momentum
+`0.1`; in evaluation mode the running statistics are used. `eps` is fixed at
+`1e-5`. `backward` requires cached forward state.
+
+#### Standard Error
+
+Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `gamma`,
+`beta`, `train`, and `input shape`; unchecked inputs may produce native Python
+or NumPy errors.
+
+
 ### CNNTutorial.layers.ReLu
 
 #### Info
@@ -965,6 +1005,157 @@ Explicitly raises `TypeError`, `ValueError` for invalid model, loader, and loss 
 #### test_model_accuracy
 
 
+## Module: CNNTutorial.dataset_generator
+
+### CNNTutorial.dataset_generator.ColorShapeDataset
+
+#### Info
+
+Generate a dataset containing training images and transformed test images of colored shapes in COCO format. `category_id` labels shapes and `color_id` labels colors.
+
+#### Type
+
+Function.
+
+#### Argument
+
+- `out_dir`: output dataset directory, `ColorShapeDataset` by default
+- `n_samples`: number of clean training images, 32000 by default
+- `n_test_samples`: number of transformed test images, 4000 by default
+- `seed`: random seed for reproducible images and transformations, 50 by default
+- `plot_grid`: whether to save a grid of training examples as `samples_q1.png`, `False` by default
+- `size`: width and height of each square image in pixels, 64 by default
+
+#### Output
+
+`Path` to the generated `ColorShapeDataset` directory with COCO `train/`,
+`test/`, and `annotations/` layout.
+
+#### Edge Cases
+
+Each image draws one of three shapes (circle, triangle, square) in one of eight colors. Training images are clean; test images are postprocessed with a random transform recorded in the annotation `postprocessing` field. Bounding boxes and segmentation are empty because they are not annotated.
+
+#### Standard Error
+
+Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `n_samples`, `n_test_samples`, and `size`; unchecked inputs may produce native Python or NumPy errors.
+
+
+#### test_color_shape_dataset_zero_training_images
+
+#### test_color_shape_dataset_zero_test_images
+
+#### test_color_shape_dataset_size_one
+
+#### test_color_shape_dataset_size_bool
+
+
+### CNNTutorial.dataset_generator.LineDataset
+
+#### Info
+
+Generate a dataset containing vertical and horizontal line images in COCO format.
+
+#### Type
+
+Function.
+
+#### Argument
+
+- `out_dir`: output dataset directory, `LineDataset` by default
+- `seed`: random seed for reproducible lines and train/test assignment, 50 by default
+- `size`: width and height of each square image in pixels, 64 by default
+- `variance`: variance of the Gaussian pixel noise added before clipping, 0.01 by default
+- `images_per_class`: total images generated for each line direction, 100 by default
+- `training_per_class`: images per direction assigned to train, 80 by default
+- `min_line_width`: minimum line width in pixels, 2 by default
+- `max_line_width`: maximum line width in pixels, 3 by default
+- `min_aspect_ratio`: minimum line length-to-width ratio, 7 by default
+
+#### Output
+
+`Path` to the generated `LineDataset` directory with COCO `train/`, `test/`,
+and `annotations/` layout.
+
+#### Edge Cases
+
+Each direction (vertical, horizontal) generates `images_per_class` images, of which `training_per_class` are training and the remainder are test. Test images use the same drawing process with no postprocessing. Gaussian noise with the configured variance is added and clipped before saving. Each annotation records the line bounding box and segmentation. The maximum width is capped so a line can satisfy `min_aspect_ratio` within `size`.
+
+#### Standard Error
+
+Explicitly raises `ValueError`. Explicit checks cover `images_per_class`, `training_per_class`, `min_aspect_ratio`, and the size required to fit a line; unchecked inputs may produce native Python or NumPy errors.
+
+
+#### test_line_dataset_zero_images_per_class
+
+#### test_line_dataset_zero_training_per_class
+
+#### test_line_dataset_training_count_exceeds_images
+
+#### test_line_dataset_zero_min_aspect_ratio
+
+#### test_line_dataset_min_width_exceeds_max_width
+
+
+## Module: CNNTutorial.data_loader
+
+### CNNTutorial.data_loader.COCODataLoader
+
+#### Info
+
+Batch loader for COCO format datasets and classification task.
+
+#### Type
+
+Class.
+
+#### Argument
+
+- `dataset_dir`: path to the COCO format dataset
+- `split`: dataset portion to load, `"train"` by default; one of `"train"`, `"validation"`, or `"test"`
+- `validation_fraction`: fraction of the train set reserved for validation, 0.2 by default; between 0 and 1
+- `batch_size`: maximum number of images per batch, 32 by default
+- `shuffle`: whether to randomize loading order, `True` by default
+- `seed`: random seed for reproducible splitting and loading order, `None` by default; the train/validation split uses 50 when omitted
+- `label_field`: annotation field used as each image's target, `category_id` by default
+- `encode_labels`: whether to map target values to zero-based class indices, `True` by default
+
+#### Output
+
+An iterable producing `(images, labels)` batches. `images` has shape
+`(B, C, H, W)` with float pixel values; `labels` is an integer array of class
+indices when `encode_labels` is `True`, otherwise a float array of raw label
+values.
+
+#### Edge Cases
+
+The train and validation splits both derive from the train set, partitioned by `validation_fraction` with the split seed fixed at 50 when `seed` is omitted; the test split derives from the test set. Grayscale images are repeated to three channels and four-channel images are reduced to RGB; integer images are scaled to `[0, 1]`. Class indices are derived from the dataset categories, falling back to the union of annotation values across splits when categories are absent. `len` returns the number of batches including a final partial batch.
+
+#### Standard Error
+
+Explicitly raises `TypeError`, `ValueError`. Explicit checks cover `split`, `validation_fraction`, `batch_size`, and `label_field`; unchecked inputs may produce native Python or NumPy errors.
+
+
+#### test_coco_dataloader_split_none
+
+#### test_coco_dataloader_split_val
+
+#### test_coco_dataloader_validation_fraction_zero_int
+
+#### test_coco_dataloader_validation_fraction_one_int
+
+#### test_coco_dataloader_validation_fraction_bool
+
+#### test_coco_dataloader_validation_fraction_zero_float
+
+#### test_coco_dataloader_validation_fraction_one_float
+
+#### test_coco_dataloader_batch_size_zero
+
+#### test_coco_dataloader_batch_size_bool
+
+#### test_coco_dataloader_tiny_validation_fraction
+
+
 ## Module: CNNTutorial.error_message_template
 
 ### CNNTutorial.error_message_template.format_value_error
@@ -981,7 +1172,7 @@ Function.
 
 - `name`: Name of the invalid argument.
 - `value`: Invalid value received from the caller.
-- `expected`: Human-readable description of the accepted value.
+- `expected`: More readable description of the accepted value.
 - `reason`: Optional explanation of why the value is invalid.
 
 #### Output
