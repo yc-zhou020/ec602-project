@@ -15,9 +15,11 @@ OUTPUT_DIR = Path(__file__).resolve().parent / "outputs"
 
 def generate_dataset(dataset_type: str)->None:
     """Create the selected dataset beside this script."""
+    # A worked example from "Foundation of Computer Vision" (EC500 textbook), Chapter 24.5.1
     if dataset_type == "line":
         dataset_dir = cnnt.LineDataset(DATASET_DIR, seed=50)
     else:
+    # An example from EC500 homwork 5
         dataset_dir = cnnt.ColorShapeDataset(
             COLOR_SHAPE_DIR, n_samples=2000, n_test_samples=100, seed=50,
         )

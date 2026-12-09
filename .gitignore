@@ -32,3 +32,6 @@ shape_run/*
 shape_dataset
 ColorShapeDataset
 LineDataset
+
+# tutorial
+tutorial.py
