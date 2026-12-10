@@ -6,19 +6,19 @@ Track: 2, A CNN Tutorial Library based on Numpy
 
 ## 1. Introduction
 
-Convolutional neural networks (CNN) is a neural net architecture that is widely used in processing visual signals. It is usually an important and early chapter in a computer vision textbook, such as the textbook used in EC500 "Foundation of Computer Vision", because by studying CNN, students can utilizing their knoweledge regarding image frequency-domain processing to learn modern deep-learning architectures such as ResNet; furthurmore, onece they are familiared with CNN architecture, they can better understand other architectures widly used in computer vision, such as vision transformer (ViT). However, due to the existance of mature large scale models made by big companies, such as DINOv3, SAM, DepthAnything, instead of build-train-evaluate a model from scratch, using those large models as a frozen backbone and adding a small MLP is what a student would do for their semester project.
+Convolutional neural networks (CNN) is a neural net architecture that is widely used in processing visual signals. It is usually an important and early chapter in a computer vision textbook, such as the textbook used in EC500 "Foundation of Computer Vision", because by studying CNN, students can utilize their knowledge regarding image frequency-domain processing to learn modern deep-learning architectures such as ResNet; furthermore, once they are familiar with CNN architecture, they can better understand other architectures widely used in computer vision, such as vision transformer (ViT). However, due to the existence of mature large scale models made by big companies, such as DINOv3, SAM, DepthAnything, instead of build-train-evaluate a model from scratch, using those large models as a frozen backbone and adding a small MLP is what a student would do for their semester project.
 
 By providing the CNN tutorial library based on Numpy, I want to allow users to have more experience in build and train a model from scratch. In particular, I hope to provide a tool that is similar to a subset of PyTorch and Pillow. It is less flexibility but easier to use. In addition, this tool will more directly test students' understanding of how data tensors change shape as it flows in a model.
 
 ## 2. Features
 
-In this section, I will devide the workflow of training a model into 3 parts. They are data preperation, model building and evaluation.
+In this section, I will divide the workflow of training a model into 3 parts. They are data preparation, model building and evaluation.
 
 ### 2.1 Implemented Features
 
-#### 2.1.1 Data Preperation
+#### 2.1.1 Data Preparation
 
-Importance and difficulty of data preperation is often underestimated by someone who first learn computer vision. For this tutorial library, in order to allow users to spend more time on building the CNN, a dataloader which reads Common Objects in Context (COCO) formated dataset and returns batches, two dataset generators which generate a COCO formated dataset containing random colored shapes and randomly oriented lines are provided. Following table shows detailed information about these three features.
+Importance and difficulty of data preparation is often underestimated by someone who first learn computer vision. For this tutorial library, in order to allow users to spend more time on building the CNN, a dataloader which reads Common Objects in Context (COCO) formatted dataset and returns batches, two dataset generators which generate a COCO formatted dataset containing random colored shapes and randomly oriented lines are provided. Following table shows detailed information about these three features.
 
 | Feature | Module | API |
 |---|---|---|
@@ -68,31 +68,35 @@ For different computer vision tasks, training and evaluation stage are different
 
 ### 2.2 To Be Implemented Features
 
-#### Data Augmentation
+#### 2.2.1 Data Augmentation Tools
 
 One important learning goal in computer vision is to overcome the domain gap between the training distribution and test distribution, and data augmentation is one of the most common methods to achieve this goal. In order to help user quickly understand effect of data augmentation using different data transform on the training result, it would be helpful to have a module containing basic data transform method like mirroring and color jitter and some advanced data transform such as adding gaussian perturbation to latent layer of a variational autoencoder.
 
-#### 2.2.1 Network Visualization
+#### 2.2.2 Network Visualization
 
 Although one can generate feature map of a layer output with the current version of CNN Tutorial Library, having an observer module that is inserted in user defined model and generate feature map in each training loop might be helpful. As the textbook stated, one important part of developing a system is to have tools to prove, understand and debug it.
 
-#### 2.2.2 Regression Task
+#### 2.2.3 Regression Task
 
-Currently, the library has predefined training loop for classification, which is the task that predicts labels with discrete values. For future development, implementing a training loop for regression task, which is predicting labels with contineouse values should be done.
+Currently, the library has predefined training loop for classification, which is the task that predicts labels with discrete values. For future development, implementing a training loop for regression task, which is predicting labels with continuous values should be done.
 
-#### 2.2.3 Residual Blocks
+#### 2.2.4 Residual Blocks
 
 Residual connection is the core building block of ResNet, as adding an identity shortcut lets gradients flow through very deep networks. The current library can nest layers in a `Network` but has no skip connection, so a `ResidualBlock` layer computing `y = F(x) + x` could be implemented in the future.
+
+#### 2.2.5 A Library Using Threads
+
+Calculations related with convolution using CPUs is slow. While during each epoch, each batch is processed independently except layers like batch normal. Thus, if parallel computation is realized, the running speed of a program using this CNN Tutorial Library based on numpy could be further improved.
 
 ## 3. Development Decisions
 
 ### 3.1 Kernel, Filter, and FilterBank Inherited From `numpy.ndarray`
 
-During the development, instead of representing the filter bank, which is the inital weights of convolution layer, directly as `numpy.ndarray` objects, I decided to first defines 3 ndarray subclasses — Kernel, Filter, and FilterBank, and builds them starting from defining 2D kernels, assembling kernels into a filter and filters into a FilterBank. This design makes the hierarchy from a two-dimensional kernel to the full output-channel weights explicit, so users can see how a CNN's convolutional weights are organized. It also helps users connect image-processing experience to CNNs, since the kernel is already a familiar concept in traditional image processing. Moreover, defining kernel, filter, and filter bank as ndarray subclasses rather than `numpy.ndarray` also makes error checking an easier task. Each class's `__new__` checks the dimensions specific to its level in the hierarchy. For exmaple, kernels should have square 2D shape, filters should have square kernels with same size, and filter banks need to check if numbers of filters matches the numbers of ouput channels.
+During the development, instead of representing the filter bank, which is the initial weights of convolution layer, directly as `numpy.ndarray` objects, I decided to first defines 3 ndarray subclasses — Kernel, Filter, and FilterBank, and builds them starting from defining 2D kernels, assembling kernels into a filter and filters into a FilterBank. This design makes the hierarchy from a two-dimensional kernel to the full output-channel weights explicit, so users can see how a CNN's convolutional weights are organized. It also helps users connect image-processing experience to CNNs, since the kernel is already a familiar concept in traditional image processing. Moreover, defining kernel, filter, and filter bank as ndarray subclasses rather than `numpy.ndarray` also makes error checking an easier task. Each class's `__new__` checks the dimensions specific to its level in the hierarchy. For example, kernels should have square 2D shape, filters should have square kernels with same size, and filter banks need to check if numbers of filters matches the numbers of output channels.
 
 ### 3.2 Choosing COCO Format as Input of Library's Default Dataloader
 
-There are many different formats of dataset encountered by a EC500 students; for example the Caltech-UCSD Birds-200-2011 Dataset, using `.txt` file for annotation, in one of the homework, the CSIRO Biomass dataset, using `.csv` file for annotaion, in my course project, and the COCO style dataset. The reason why I choose COCO formated dataset as library's default dataloader is that it uses `.json` for annotation. I perfer `.json` over other file format for annotation storing, because a single image's annotation is nested (bonding box is an array with `len=4`), variable in length (segmentation polygons have no fixed point count), and heterogeneous (numbers, booleans, and arrays side by side). JSON is capable of representing these structures directly. For other annotation file format, such as `.csv`, they usually store data in a flat 2D table, where each cell only contains a single scalar. Thus, nested or variable in length annotations do not fit this structure and would be forced into string encoded columns or a rigid column layout. Moreover, `.json` has a strictly defined syntax and an explicit type system, so an invalid annotation will be rejected immediately during parsing.
+There are many different formats of dataset encountered by a EC500 students; for example the Caltech-UCSD Birds-200-2011 Dataset, using `.txt` file for annotation, in one of the homework, the CSIRO Biomass dataset, using `.csv` file for annotation, in my course project, and the COCO style dataset. The reason why I choose COCO formatted dataset as library's default dataloader is that it uses `.json` for annotation. I prefer `.json` over other file format for annotation storing, because a single image's annotation is nested (bounding box is an array with `len=4`), variable in length (segmentation polygons have no fixed point count), and heterogeneous (numbers, booleans, and arrays side by side). JSON is capable of representing these structures directly. For other annotation file format, such as `.csv`, they usually store data in a flat 2D table, where each cell only contains a single scalar. Thus, nested or variable in length annotations do not fit this structure and would be forced into string encoded columns or a rigid column layout. Moreover, `.json` has a strictly defined syntax and an explicit type system, so an invalid annotation will be rejected immediately during parsing.
 
 ## AI Log
 
@@ -104,7 +108,6 @@ There are many different formats of dataset encountered by a EC500 students; for
 4. Distinguish `BatchNorm`'s learnable parameters from its running mean and running variance.
 5. Discuss how the layers of a nested `Network` participate in forward propagation, backpropagation, and parameter updates.
 
-
 ### 2. Code Implementation and Refactoring
 
 1. Reimplement convolution using window unfolding and matrix multiplication.
@@ -114,7 +117,7 @@ There are many different formats of dataset encountered by a EC500 students; for
 5. Remove the no-longer-used `catalog()` method.
 6. Revise the input type check for `LeakyReLu.alpha`.
 7. Changed generated COCO annotations to use an empty bbox.
-8. Build toy exampled ResNet model.
+8. Build toy example ResNet model.
 9. Moved image downsampling into the model.
 
 ### 3. Debugging and Performance Optimization
@@ -128,6 +131,7 @@ There are many different formats of dataset encountered by a EC500 students; for
 7. Compare the runtime of `np.clip` versus `np.maximum` for implementing ReLU in the project environment.
 
 ## Link to Video Presentation
+
 ```
 https://drive.google.com/file/d/1QOsEDpQzsPPdLvdtFmWJ8sJpr2s10bzv/view?usp=sharing
 ```
