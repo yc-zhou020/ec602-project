@@ -22,8 +22,8 @@ Importance and difficulty of data preparation is often underestimated by someone
 
 | Feature | Module | API |
 |---|---|---|
-| Colored Shape Dataset Generator | `dataset_generator.py` | `ColorShapeDataset` |
-| Line Dataset Generator | `dataset_generator.py` | `LineDataset`[1] |
+| Colored Shape Dataset Generator [2] | `dataset_generator.py` | `ColorShapeDataset` |
+| Line Dataset Generator [1] | `dataset_generator.py` | `LineDataset`[1] |
 | COCO Dataloader | `data_loader.py` | `COCODataLoader` |
 
 *Table 1.* Implemented features in the data preparation stage
@@ -96,7 +96,7 @@ During the development, instead of representing the filter bank, which is the in
 
 ### 3.2 Choosing COCO Format as Input of Library's Default Dataloader
 
-There are many different formats of dataset encountered by a EC500 students; for example the Caltech-UCSD Birds-200-2011 Dataset, using `.txt` file for annotation, in one of the homework, the CSIRO Biomass dataset, using `.csv` file for annotation, in my course project, and the COCO style dataset. The reason why I choose COCO formatted dataset as library's default dataloader is that it uses `.json` for annotation. I prefer `.json` over other file format for annotation storing, because a single image's annotation is nested (bounding box is an array with `len=4`), variable in length (segmentation polygons have no fixed point count), and heterogeneous (numbers, booleans, and arrays side by side). JSON is capable of representing these structures directly. For other annotation file format, such as `.csv`, they usually store data in a flat 2D table, where each cell only contains a single scalar. Thus, nested or variable in length annotations do not fit this structure and would be forced into string encoded columns or a rigid column layout. Moreover, `.json` has a strictly defined syntax and an explicit type system, so an invalid annotation will be rejected immediately during parsing.
+There are many different formats of dataset encountered by a EC500 students; for example the Caltech-UCSD Birds-200-2011 Dataset, using `.txt` file for annotation, in one of the homework, the CSIRO Biomass dataset, using `.csv` file for annotation, in my course project, and the COCO style dataset. The reason why I choose COCO formatted dataset as library's default dataloader is that it uses `.json` for annotation [2]. I prefer `.json` over other file format for annotation storing, because a single image's annotation is nested (bounding box is an array with `len=4`), variable in length (segmentation polygons have no fixed point count), and heterogeneous (numbers, booleans, and arrays side by side). JSON is capable of representing these structures directly. For other annotation file format, such as `.csv`, they usually store data in a flat 2D table, where each cell only contains a single scalar. Thus, nested or variable in length annotations do not fit this structure and would be forced into string encoded columns or a rigid column layout. Moreover, `.json` has a strictly defined syntax and an explicit type system, so an invalid annotation will be rejected immediately during parsing.
 
 ## AI Log
 
@@ -139,3 +139,6 @@ https://drive.google.com/file/d/1QOsEDpQzsPPdLvdtFmWJ8sJpr2s10bzv/view?usp=shari
 ## Reference
 
 1. Torralba, Antonio, Phillip Isola, and William T. Freeman. *Foundations of computer vision.* MIT Press, 2024.
+2. Wei Lun Chao, *BU EC500 Homework 4 Programming Set*, GitHub repository, Accessed: Dec. 10, 2026. [Online]. Avaliable: https://github.com/pujols/BU_EC_500_Computer_Vision_AU26/tree/main/HW_4_programming_set/HW_4_programming.
+3. Wei Lun Chao, *BU EC500 Homework 5 Programming Set*, GitHub repository, Accessed: Dec. 10, 2026. [Online]. Avaliable: 
+https://github.com/pujols/BU_EC_500_Computer_Vision_AU26/tree/main/HW_5_programming_set/HW_5_programming.
